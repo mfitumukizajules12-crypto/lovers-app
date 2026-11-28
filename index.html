@@ -1,0 +1,1867 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#fff7f9" />
+  <meta name="description" content="Lover's.app — a private, local-first dating experience. Swipe, share moments, match and message." />
+  <title>Lover's.app — Find your spark</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='24' fill='%23f43f5e'/><path d='M50 78C30 64 18 52 18 38a16 16 0 0 1 29-9l3 4 3-4a16 16 0 0 1 29 9c0 14-12 26-32 40z' fill='white'/></svg>" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,600;0,700;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Plus Jakarta Sans', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+            display: ['Playfair Display', 'Georgia', 'serif']
+          }
+        }
+      }
+    };
+  </script>
+  <link rel="stylesheet" href="styles.css" />
+
+  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+  <script>
+    if (!window.Vue) document.write('<script src="https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.prod.js"><\/script>');
+  </script>
+  <script src="https://code.iconify.design/iconify-icon/2.1.0/iconify-icon.min.js"></script>
+  <script>
+    if (!window.customElements || !window.customElements.get('iconify-icon')) {
+      document.write('<script src="https://cdn.jsdelivr.net/npm/iconify-icon@2.1.0/dist/iconify-icon.min.js"><\/script>');
+    }
+  </script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+</head>
+<body>
+  <div id="boot" aria-hidden="true">
+    <div class="boot-mark">♥</div>
+    <p class="boot-brand">Lover's<span>.app</span></p>
+    <div class="boot-dots"><i></i><i></i><i></i></div>
+  </div>
+  <div id="app" v-cloak>
+    <canvas id="bg-canvas" aria-hidden="true"></canvas>
+    <div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
+
+    <!-- ============================================================
+         AUTH / ONBOARDING
+         ============================================================ -->
+    <transition name="fade">
+      <div v-if="!isAuthed" class="auth-screen">
+        <div class="auth-card relative overflow-hidden">
+          <span class="auth-orb w-24 h-24 -top-6 -right-8 bg-rose-200/50">♥</span>
+          <span class="auth-orb w-16 h-16 top-24 -left-6 bg-fuchsia-200/40" style="animation-delay:-2s">♥</span>
+
+          <div class="relative flex items-center justify-between">
+            <div class="flex items-center gap-2.5">
+              <div class="brand-mark">
+                <iconify-icon icon="lucide:heart" class="text-[20px] fill-current"></iconify-icon>
+              </div>
+              <div>
+                <p class="font-display text-[19px] leading-none">Lover's<span class="text-rose">.app</span></p>
+                <p class="text-[9px] font-bold uppercase tracking-[0.18em] text-muted mt-1">Private by design</p>
+              </div>
+            </div>
+            <span class="chip static !text-[9.5px] !py-1.5 !px-2.5">
+              <span class="status-dot online"></span> demo
+            </span>
+          </div>
+
+          <!-- Pairing banner -->
+          <div v-if="pairOffer" class="relative mt-4 rounded-2xl p-3.5 border border-emerald-200/60 bg-emerald-50/70 dark:bg-emerald-500/10 dark:border-emerald-400/20">
+            <div class="flex items-center gap-2.5">
+              <div class="w-9 h-9 rounded-xl bg-emerald-500 text-white grid place-items-center flex-none">
+                <iconify-icon icon="lucide:smartphone"></iconify-icon>
+              </div>
+              <div class="flex-1 min-w-0">
+                <p class="text-[11.5px] font-extrabold text-emerald-900 dark:text-emerald-200">Synced profile found</p>
+                <p class="text-[10px] text-emerald-800/80 dark:text-emerald-200/70 truncate">Continue as {{ pairOffer.name }} from your paired device</p>
+              </div>
+            </div>
+            <div class="flex gap-2 mt-2.5">
+              <button class="btn-primary !py-2 !px-3.5 !text-[11px] flex-1" @click="adoptPair">Use this profile</button>
+              <button class="btn-ghost !py-2 !px-3 !text-[11px]" @click="skipPairOffer">Start fresh</button>
+            </div>
+          </div>
+
+          <template v-if="authStep === 0">
+            <div class="relative mt-7">
+              <div class="inline-flex items-center gap-2 chip static">
+                <span class="status-dot online"></span> 42 people nearby right now
+              </div>
+              <h1 class="font-display text-[43px] leading-[1.02] mt-4 text-balance">
+                Find your <span class="italic rose-text">person.</span>
+              </h1>
+              <p class="mt-3 text-[13px] leading-relaxed text-soft">
+                Honest profiles, playful conversations and moments worth sharing.
+                Swipe, match and spark something real — without giving up your privacy.
+              </p>
+            </div>
+
+            <div class="relative grid grid-cols-3 gap-2 mt-6">
+              <div class="soft p-3 text-center">
+                <iconify-icon icon="lucide:heart-handshake" class="text-[19px] text-rose"></iconify-icon>
+                <p class="text-[9.5px] font-extrabold mt-1.5">Real sparks</p>
+                <p class="text-[8.5px] text-muted mt-0.5">Mutual matches</p>
+              </div>
+              <div class="soft p-3 text-center">
+                <iconify-icon icon="lucide:lock" class="text-[19px] text-fuchsia-500"></iconify-icon>
+                <p class="text-[9.5px] font-extrabold mt-1.5">Private</p>
+                <p class="text-[8.5px] text-muted mt-0.5">Local-first</p>
+              </div>
+              <div class="soft p-3 text-center">
+                <iconify-icon icon="lucide:smartphone" class="text-[19px] text-violet-500"></iconify-icon>
+                <p class="text-[9.5px] font-extrabold mt-1.5">Paired</p>
+                <p class="text-[8.5px] text-muted mt-0.5">Across devices</p>
+              </div>
+            </div>
+
+            <div class="relative mt-6 space-y-2.5">
+              <button class="btn-primary w-full" @click="startOnboarding">
+                Create my profile <iconify-icon icon="lucide:arrow-right"></iconify-icon>
+              </button>
+              <button class="btn-ghost w-full" @click="startDemo">
+                <iconify-icon icon="lucide:sparkles"></iconify-icon> Explore the demo instantly
+              </button>
+            </div>
+
+            <p class="relative text-center text-[9.5px] leading-relaxed text-muted mt-4">
+              Demo prototype. Your profile lives in this browser (and on devices you pair).
+              No account required.
+            </p>
+          </template>
+
+          <template v-else>
+            <div class="relative flex items-center justify-between mt-6">
+              <button class="icon-btn !w-9 !h-9" @click="prevAuth" aria-label="Back">
+                <iconify-icon icon="lucide:arrow-left"></iconify-icon>
+              </button>
+              <p class="text-[10px] font-extrabold uppercase tracking-[0.16em] text-muted">
+                Step {{ authStep }} of 2
+              </p>
+              <div class="flex gap-1.5">
+                <span class="w-5 h-1.5 rounded-full rose-grad"></span>
+                <span class="w-5 h-1.5 rounded-full" :class="authStep === 2 ? 'rose-grad' : 'bg-black/10 dark:bg-white/10'"></span>
+              </div>
+            </div>
+
+            <!-- Step 1: basics -->
+            <div v-if="authStep === 1" class="relative mt-6 animate-pop">
+              <h2 class="font-display text-[31px] leading-tight">Let's start with <span class="italic rose-text">you.</span></h2>
+              <p class="text-[11.5px] text-muted mt-1">This is how you'll show up in the deck.</p>
+
+              <div class="mt-5 space-y-3.5">
+                <div>
+                  <label class="field-label">First name</label>
+                  <input class="field" v-model.trim="authForm.name" maxlength="18" placeholder="Your first name" autocomplete="given-name" />
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                  <div>
+                    <label class="field-label">Age</label>
+                    <input class="field" type="number" inputmode="numeric" min="18" max="99" v-model.number="authForm.age" placeholder="24" />
+                  </div>
+                  <div>
+                    <label class="field-label">City</label>
+                    <input class="field" v-model.trim="authForm.city" maxlength="32" placeholder="Kigali" />
+                  </div>
+                </div>
+                <div>
+                  <label class="field-label">I'm looking for</label>
+                  <select class="field" v-model="authForm.lookingFor">
+                    <option>Everyone</option>
+                    <option>Women</option>
+                    <option>Men</option>
+                    <option>Non-binary people</option>
+                  </select>
+                </div>
+                <label class="flex items-center gap-2.5 text-[11px] text-soft select-none cursor-pointer pt-1">
+                  <span class="switch" :class="{on:authForm.remember}" @click.prevent="authForm.remember=!authForm.remember"><span></span></span>
+                  Keep me signed in on this device
+                </label>
+              </div>
+
+              <p v-if="authError" class="mt-3 text-[10.5px] font-bold text-rose flex items-center gap-1.5">
+                <iconify-icon icon="lucide:alert-circle"></iconify-icon>{{ authError }}
+              </p>
+
+              <button class="btn-primary w-full mt-5" @click="nextAuth">
+                Continue <iconify-icon icon="lucide:arrow-right"></iconify-icon>
+              </button>
+            </div>
+
+            <!-- Step 2: vibe -->
+            <div v-else-if="authStep === 2" class="relative mt-6 animate-pop">
+              <h2 class="font-display text-[31px] leading-tight">What's your <span class="italic rose-text">vibe?</span></h2>
+              <p class="text-[11.5px] text-muted mt-1">Pick your avatar, palette and a few interests.</p>
+
+              <div class="mt-5 flex items-center gap-4">
+                <div class="story-ring own">
+                  <div class="avatar w-[76px] h-[76px] text-3xl" :style="{background: paletteGradient(authForm.palette)}">
+                    <img v-if="authForm.photo" :src="authForm.photo" alt="" />
+                    <span v-else>{{ authForm.emoji }}</span>
+                  </div>
+                </div>
+                <div class="flex-1">
+                  <p class="text-[9.5px] font-extrabold uppercase tracking-wider text-muted mb-1.5">Avatar</p>
+                  <div class="flex flex-wrap gap-1">
+                    <button v-for="e in AVATAR_EMOJIS" :key="e" class="w-7 h-7 rounded-lg grid place-items-center text-[16px] hover:bg-black/5 dark:hover:bg-white/10"
+                      :class="{'bg-rose/10 ring-1 ring-rose-300': authForm.emoji===e}" @click="authForm.emoji=e">{{ e }}</button>
+                  </div>
+                  <div class="flex gap-1.5 mt-2">
+                    <button v-for="(p, i) in PALETTES" :key="i" class="w-5 h-5 rounded-full ring-2 ring-white dark:ring-slate-900"
+                      :class="{'scale-110': authForm.palette===i}" :style="{background: paletteCss(p)}" @click="authForm.palette=i" :aria-label="'Palette '+(i+1)"></button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="mt-4">
+                <label class="field-label">Interests <span class="normal-case tracking-normal font-semibold">(pick 2+)</span></label>
+                <div class="flex flex-wrap gap-1.5">
+                  <button v-for="tag in INTERESTS" :key="tag" class="chip" :class="{active:authForm.interests.includes(tag)}" @click="toggleAuthInterest(tag)">
+                    {{ interestEmoji(tag) }} {{ tag }}
+                  </button>
+                </div>
+              </div>
+
+              <div class="mt-4">
+                <label class="field-label">Short bio</label>
+                <textarea class="field" rows="3" maxlength="160" v-model.trim="authForm.bio"
+                  placeholder="Coffee chaser, sunset collector, looking for someone to get lost in a good conversation with…"></textarea>
+              </div>
+
+              <div class="mt-3">
+                <label class="btn-ghost !text-[11px] !py-2 cursor-pointer">
+                  <iconify-icon icon="lucide:camera"></iconify-icon> Add a real photo (optional)
+                  <input type="file" accept="image/*" class="hidden" @change="onAuthPhoto" />
+                </label>
+                <button v-if="authForm.photo" class="btn-ghost !text-[11px] !py-2 ml-1" @click="authForm.photo=null">Remove</button>
+              </div>
+
+              <p v-if="authError" class="mt-3 text-[10.5px] font-bold text-rose flex items-center gap-1.5">
+                <iconify-icon icon="lucide:alert-circle"></iconify-icon>{{ authError }}
+              </p>
+
+              <button class="btn-primary w-full mt-5" :disabled="authBusy" @click="finishOnboarding">
+                <iconify-icon icon="lucide:sparkles"></iconify-icon>
+                {{ authBusy ? 'Setting things up…' : 'Start matching' }}
+              </button>
+              <p class="text-center text-[9px] text-muted mt-2.5">18+ only · Be kind · Consent matters</p>
+            </div>
+          </template>
+        </div>
+      </div>
+    </transition>
+
+    <!-- ============================================================
+         MAIN APP
+         ============================================================ -->
+    <div v-if="isAuthed" class="app-frame">
+      <!-- Header -->
+      <header class="app-header flex items-center justify-between px-4 pt-3 pb-2">
+        <div class="flex items-center gap-2.5">
+          <div class="brand-mark">
+            <iconify-icon icon="lucide:heart" class="text-[19px] fill-current"></iconify-icon>
+          </div>
+          <div>
+            <p class="font-display text-[18px] leading-none">Lover's<span class="text-rose">.app</span></p>
+            <p class="text-[8.5px] font-extrabold uppercase tracking-[0.18em] text-muted mt-1">{{ headerSub }}</p>
+          </div>
+        </div>
+        <div class="flex items-center -mr-1">
+          <button class="icon-btn relative" @click="openSync" :aria-label="'Sync: ' + syncModeLabel" :title="syncModeLabel">
+            <iconify-icon icon="lucide:wifi"></iconify-icon>
+            <span class="absolute bottom-1.5 right-1.5 w-2 h-2 rounded-full" :class="syncDotClass"></span>
+          </button>
+          <button class="icon-btn" @click="openSearch" aria-label="Search">
+            <iconify-icon icon="lucide:search"></iconify-icon>
+          </button>
+          <button class="icon-btn relative" @click="openNotifications" aria-label="Notifications">
+            <iconify-icon icon="lucide:bell"></iconify-icon>
+            <span v-if="unreadNotifications" class="nav-badge">{{ unreadNotifications > 9 ? '9+' : unreadNotifications }}</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Main screens -->
+      <main class="app-main flex-1" :class="tab === 'discover' ? 'overflow-hidden' : 'overflow-y-auto no-scrollbar'">
+        <transition name="tabfade" mode="out-in">
+          <div :key="tab" :class="tab === 'discover' ? 'h-full' : 'min-h-full'">
+
+            <!-- ================= DISCOVER ================= -->
+            <section v-if="tab === 'discover'" class="flex h-full flex-col px-4 pt-2 pb-2">
+              <div class="flex-none flex items-start justify-between gap-2">
+                <div>
+                  <p class="text-[10.5px] font-bold text-muted">{{ greeting }}, {{ firstName }} ✨</p>
+                  <h1 class="font-display text-[25px] leading-tight">Who's your next <span class="italic rose-text">spark?</span></h1>
+                </div>
+                <button class="btn-ghost !px-2.5 !py-2 relative flex-none" @click="openFilters" aria-label="Filters">
+                  <iconify-icon icon="lucide:sliders-horizontal" class="text-[17px]"></iconify-icon>
+                  <span v-if="activeFilterCount" class="absolute -top-1 -right-1 w-4 h-4 rounded-full rose-grad text-white text-[8px] font-extrabold grid place-items-center">{{ activeFilterCount }}</span>
+                </button>
+              </div>
+
+              <div class="deck mt-3" v-if="currentUser">
+                <div v-if="nextUser" class="deck-back" aria-hidden="true">
+                  <div class="vibe-art" :style="{ background: slideBg(nextUser, 0) }">
+                    <span class="orb o1"></span><span class="orb o2"></span>
+                    <div class="art-emoji">{{ nextUser.emoji }}</div>
+                    <div class="art-grain"></div>
+                  </div>
+                </div>
+
+                <article class="swipe-card" :style="cardStyle"
+                  @pointerdown="onCardPointerDown" @pointermove="onCardPointerMove"
+                  @pointerup="onCardPointerUp" @pointercancel="onCardPointerCancel">
+                  <div class="vibe-art" :style="{ background: currentSlide.bg }">
+                    <span class="orb o1"></span><span class="orb o2"></span><span class="orb o3"></span>
+                    <img v-if="currentSlide.image" :src="currentSlide.image" alt="" draggable="false" />
+                    <div v-else class="art-emoji">{{ currentSlide.emoji }}</div>
+                    <div class="art-grain"></div>
+                  </div>
+                  <div class="shade-top"></div>
+                  <div class="shade-bottom"></div>
+
+                  <div class="photo-dashes">
+                    <i v-for="(s, i) in currentSlides" :key="i" :class="{ on: i === photoIndex }"></i>
+                  </div>
+
+                  <div class="absolute top-7 left-3.5 right-3.5 flex items-start justify-between gap-2 z-[2]">
+                    <div class="flex flex-wrap gap-1.5">
+                      <span class="chip static !bg-black/25 !border-white/25 !text-white !text-[10px] !py-1 backdrop-blur-md">
+                        <iconify-icon icon="lucide:map-pin"></iconify-icon> {{ currentUser.distance }} km
+                      </span>
+                      <span v-if="currentUser.online" class="chip static !bg-emerald-500/25 !border-emerald-200/30 !text-white !text-[10px] !py-1 backdrop-blur-md">
+                        <span class="status-dot online"></span> Online
+                      </span>
+                    </div>
+                    <span class="chip static !bg-white/20 !border-white/30 !text-white !text-[10.5px] !py-1 backdrop-blur-md">
+                      <iconify-icon icon="lucide:sparkles"></iconify-icon> {{ matchScore(currentUser) }}% match
+                    </span>
+                  </div>
+
+                  <div class="card-info">
+                    <div class="flex items-center gap-1.5">
+                      <h2 class="font-display text-[29px] leading-none">{{ currentUser.name }}, {{ currentUser.age }}</h2>
+                      <span v-if="currentUser.verified" class="badge-verified"><iconify-icon icon="lucide:check"></iconify-icon></span>
+                      <span v-if="currentUser.online" class="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,.9)] ml-0.5"></span>
+                    </div>
+                    <p class="mt-1.5 flex items-center gap-1.5 text-[11px] text-white/85">
+                      <iconify-icon icon="lucide:briefcase" class="text-[12px]"></iconify-icon>{{ currentUser.role }}
+                      <i class="dot-sep"></i>
+                      <iconify-icon icon="lucide:map-pin" class="text-[12px]"></iconify-icon>{{ currentUser.city }}
+                    </p>
+                    <p class="mt-2 text-[12px] leading-relaxed text-white/90 line-clamp-2">{{ currentUser.bio }}</p>
+                    <div class="mt-2.5 flex flex-wrap items-center gap-1.5">
+                      <span v-for="tag in currentUser.interests.slice(0, 3)" :key="tag" class="chip static !bg-white/15 !border-white/25 !text-white !text-[10px] !py-1">
+                        {{ tag }}
+                      </span>
+                      <button class="chip static !bg-white/15 !border-white/25 !text-white !text-[10px] !py-1" @pointerup.stop="openUserSheet(currentUser)">
+                        More <iconify-icon icon="lucide:chevron-right" class="text-[10px]"></iconify-icon>
+                      </button>
+                    </div>
+                    <div v-if="currentUser.prompts && currentUser.prompts[0]" class="prompt">
+                      <p class="text-[9px] font-extrabold uppercase tracking-[0.1em] text-white/55">{{ currentUser.prompts[0].q }}</p>
+                      <p class="text-[11px] text-white/95 mt-0.5 line-clamp-2">{{ currentUser.prompts[0].a }}</p>
+                    </div>
+                  </div>
+
+                  <div class="stamp like" :style="{ opacity: likeOpacity }">LIKE</div>
+                  <div class="stamp nope" :style="{ opacity: nopeOpacity }">NOPE</div>
+                </article>
+              </div>
+
+              <div v-else class="deck glass rounded-[30px] flex flex-col items-center justify-center text-center p-8">
+                <div class="w-16 h-16 rounded-full bg-rose-soft grid place-items-center text-rose text-[30px]">
+                  <iconify-icon icon="lucide:heart-crack"></iconify-icon>
+                </div>
+                <h3 class="font-display text-2xl mt-3">You're all caught up</h3>
+                <p class="text-[11.5px] text-muted mt-1 max-w-[220px]">Fresh profiles land every few minutes. Widen your filters or refresh the deck.</p>
+                <button class="btn-primary mt-4 !py-2.5 !text-[12px]" @click="resetDeck">
+                  <iconify-icon icon="lucide:refresh-cw"></iconify-icon> Refresh deck
+                </button>
+              </div>
+
+              <div class="swipe-actions mt-3">
+                <button class="action-orb small" :disabled="!canUndo || flying" @click="undoSwipe" aria-label="Rewind" title="Rewind">
+                  <iconify-icon icon="lucide:rotate-ccw"></iconify-icon>
+                </button>
+                <button class="action-orb nope" :disabled="!currentUser || flying" @click="passCurrent" aria-label="Pass">
+                  <iconify-icon icon="lucide:x"></iconify-icon>
+                </button>
+                <button class="action-orb super" :disabled="!currentUser || flying" @click="superLikeCurrent" aria-label="Super like">
+                  <iconify-icon icon="lucide:star" class="fill-current"></iconify-icon>
+                </button>
+                <button class="action-orb like" :disabled="!currentUser || flying" @click="likeCurrent" aria-label="Like">
+                  <iconify-icon icon="lucide:heart" class="fill-current"></iconify-icon>
+                </button>
+                <button class="action-orb small" :disabled="!currentUser" @click="openUserSheet(currentUser)" aria-label="View profile">
+                  <iconify-icon icon="lucide:info"></iconify-icon>
+                </button>
+              </div>
+              <p class="text-center text-[9.5px] text-muted mt-1.5 flex-none">
+                Drag the card · tap a photo · <span class="text-rose font-bold">super like</span> to stand out
+              </p>
+            </section>
+
+            <!-- ================= FEED ================= -->
+            <section v-else-if="tab === 'feed'" class="px-4 pt-2 pb-7">
+              <div class="flex items-center justify-between">
+                <div>
+                  <h1 class="font-display text-[26px] leading-none">Moments</h1>
+                  <p class="text-[10.5px] text-muted mt-1">Little windows into people's lives.</p>
+                </div>
+                <button class="btn-primary !px-3.5 !py-2.5 !text-[11.5px]" @click="openComposer('post')">
+                  <iconify-icon icon="lucide:plus"></iconify-icon> Share
+                </button>
+              </div>
+
+              <!-- Stories -->
+              <div class="flex gap-3 overflow-x-auto no-scrollbar py-3.5 -mx-1 px-1">
+                <div class="flex flex-col items-center gap-1 w-[61px] flex-none">
+                  <button class="story-ring relative" :class="myStory ? '' : 'own'" @click="myStory ? openStory(me.id, 0) : openComposer('story')" aria-label="Your story">
+                    <div class="avatar w-[55px] h-[55px] text-xl" :style="{ background: paletteGradient(me.palette) }">
+                      <img v-if="me.photo" :src="me.photo" alt="" />
+                      <span v-else>{{ me.emoji }}</span>
+                    </div>
+                    <span class="absolute -bottom-0.5 -right-0.5 w-[19px] h-[19px] rounded-full rose-grad text-white grid place-items-center border-2 border-[var(--surface-solid)]">
+                      <iconify-icon icon="lucide:plus" class="text-[10px]"></iconify-icon>
+                    </span>
+                  </button>
+                  <button class="text-[9px] font-bold text-soft truncate w-full" @click="myStory ? openStory(me.id, 0) : openComposer('story')">Your story</button>
+                </div>
+
+                <div v-for="g in storyCards" :key="g.userId" class="flex flex-col items-center gap-1 w-[61px] flex-none">
+                  <button class="story-ring" :class="hasUnseenStory(g.userId) ? '' : 'seen'" @click="openStory(g.userId, 0)" :aria-label="g.user.name + ' story'">
+                    <div class="avatar w-[55px] h-[55px] text-xl" :style="avatarBg(g.user)">
+                      <img v-if="g.user.photo" :src="g.user.photo" alt="" />
+                      <span v-else>{{ g.user.emoji }}</span>
+                    </div>
+                  </button>
+                  <button class="text-[9px] font-bold text-soft truncate w-full" @click="openStory(g.userId, 0)">{{ g.user.name }}</button>
+                </div>
+              </div>
+
+              <div v-if="state.settings.gold" class="mb-3 rounded-2xl px-3.5 py-2 flex items-center gap-2 border border-amber-200/60 bg-amber-50/70 dark:bg-amber-500/10 dark:border-amber-400/20">
+                <iconify-icon icon="lucide:crown" class="text-amber-500 text-[15px]"></iconify-icon>
+                <p class="text-[10px] font-bold text-amber-900 dark:text-amber-200">Gold unlocked — {{ newLikesCount }} people are waiting to meet you.</p>
+              </div>
+
+              <div v-if="activeTag" class="mb-3 flex items-center gap-2">
+                <span class="chip active !cursor-default">#{{ activeTag }}</span>
+                <button class="text-[10px] font-bold text-muted hover:text-rose" @click="activeTag=null">Clear filter</button>
+              </div>
+
+              <div class="space-y-4">
+                <article v-for="post in feedPosts" :key="post.id" class="card overflow-hidden">
+                  <div class="flex items-center gap-2.5 px-3.5 py-2.5">
+                    <div class="avatar w-9 h-9 text-base cursor-pointer" :style="avatarBg(postAuthor(post))" @click="openUserSheet(postAuthor(post))">
+                      <img v-if="postAuthor(post).photo" :src="postAuthor(post).photo" alt="" />
+                      <span v-else>{{ postAuthor(post).emoji }}</span>
+                    </div>
+                    <div class="min-w-0 flex-1">
+                      <div class="flex items-center gap-1">
+                        <button class="text-[12.5px] font-extrabold truncate" @click="openUserSheet(postAuthor(post))">{{ postAuthor(post).name }}</button>
+                        <span v-if="postAuthor(post).verified" class="badge-verified"><iconify-icon icon="lucide:check"></iconify-icon></span>
+                      </div>
+                      <p class="text-[9.5px] text-muted truncate">
+                        <template v-if="post.location">{{ post.location }} · </template>{{ timeAgo(post.ts) }}
+                      </p>
+                    </div>
+                    <button class="icon-btn !w-8 !h-8" @click="menuPost = post" aria-label="Post options">
+                      <iconify-icon icon="lucide:more-horizontal"></iconify-icon>
+                    </button>
+                  </div>
+
+                  <div class="post-media" @pointerup="onMediaTap($event, post)">
+                    <img v-if="post.media.type === 'image'" :src="post.media.image" alt="" draggable="false" />
+                    <div v-else class="vibe-art" :style="{ background: post.media.bg }">
+                      <span class="orb o1"></span><span class="orb o2"></span><span class="orb o3"></span>
+                      <div class="art-emoji">{{ post.media.emoji }}</div>
+                      <div class="art-grain"></div>
+                    </div>
+                    <div class="absolute top-3 left-3 flex gap-1.5 z-[2]" v-if="post.tags && post.tags.length">
+                      <span class="chip static !bg-black/20 !border-white/20 !text-white !text-[9.5px] !py-1 backdrop-blur">{{ post.tags[0] }}</span>
+                    </div>
+                    <span v-for="b in burstsFor(post.id)" :key="b.id" class="heart-burst" :style="{ left: b.x + 'px', top: b.y + 'px' }">♥</span>
+                  </div>
+
+                  <div class="flex items-center gap-0.5 px-2.5 pt-2">
+                    <button class="icon-btn !w-9 !h-9" :class="{ 'text-rose': isPostLiked(post) }" @click="toggleLike(post)" aria-label="Like">
+                      <iconify-icon icon="lucide:heart" :class="{ 'fill-current like-pop': isPostLiked(post) }"></iconify-icon>
+                    </button>
+                    <button class="icon-btn !w-9 !h-9" @click="openPostDetail(post)" aria-label="Comments">
+                      <iconify-icon icon="lucide:message-circle"></iconify-icon>
+                    </button>
+                    <button class="icon-btn !w-9 !h-9" @click="sharePost(post)" aria-label="Share">
+                      <iconify-icon icon="lucide:send"></iconify-icon>
+                    </button>
+                    <button class="icon-btn !w-9 !h-9 ml-auto" :class="{ 'text-rose': isPostSaved(post) }" @click="toggleSave(post)" aria-label="Save">
+                      <iconify-icon icon="lucide:bookmark" :class="{ 'fill-current': isPostSaved(post) }"></iconify-icon>
+                    </button>
+                  </div>
+
+                  <div class="px-3.5 pt-1 pb-3">
+                    <p class="text-[11.5px] font-extrabold">{{ fmtCount(post.likes.length) }} likes</p>
+                    <p class="text-[12px] mt-1 leading-relaxed text-soft">
+                      <button class="font-extrabold text-ink" @click="openUserSheet(postAuthor(post))">{{ postAuthor(post).name }}</button>
+                      {{ post.caption }}
+                    </p>
+                    <div v-if="post.tags && post.tags.length" class="flex flex-wrap gap-x-2.5 gap-y-1 mt-1.5">
+                      <button v-for="t in post.tags" :key="t" class="text-[10.5px] font-bold text-rose" @click="setTagFilter(t)">#{{ t }}</button>
+                    </div>
+
+                    <button v-if="post.comments.length" class="mt-2 text-[10.5px] font-bold text-muted hover:text-rose" @click="openPostDetail(post)">
+                      View all {{ post.comments.length }} comments
+                    </button>
+                    <button v-if="post.comments.length" class="comment-row mt-1.5 text-left w-full" @click="openPostDetail(post)">
+                      <b>{{ commentAuthorName(post.comments[post.comments.length - 1]) }}</b>
+                      <span class="truncate">{{ post.comments[post.comments.length - 1].text }}</span>
+                    </button>
+                    <p class="text-[8.5px] uppercase tracking-wider font-bold text-muted mt-1.5">{{ timeAgo(post.ts) }}</p>
+
+                    <div class="flex items-center gap-2 mt-2 pt-2 border-t hairline">
+                      <div class="avatar w-6 h-6 text-[10px]" :style="{ background: paletteGradient(me.palette) }">
+                        <img v-if="me.photo" :src="me.photo" alt="" /><span v-else>{{ me.emoji }}</span>
+                      </div>
+                      <input class="comment-input" v-model="commentDrafts[post.id]" placeholder="Add a comment…" @keyup.enter="addComment(post)" />
+                      <button v-if="commentDrafts[post.id] && commentDrafts[post.id].trim()" class="text-[10.5px] font-extrabold text-rose flex-none" @click="addComment(post)">Post</button>
+                    </div>
+                  </div>
+                </article>
+              </div>
+
+              <div v-if="!feedPosts.length" class="card p-8 text-center mt-3">
+                <iconify-icon icon="lucide:image-off" class="text-[30px] text-muted"></iconify-icon>
+                <p class="font-display text-xl mt-3">No moments yet</p>
+                <p class="text-[11px] text-muted mt-1">Be the first to share something beautiful.</p>
+                <button class="btn-primary mt-4 !py-2.5 !text-[12px]" @click="openComposer('post')">Share a moment</button>
+              </div>
+            </section>
+
+            <!-- ================= MATCHES ================= -->
+            <section v-else-if="tab === 'matches'" class="px-4 pt-2 pb-7 space-y-5">
+              <div class="flex items-center justify-between">
+                <div>
+                  <h1 class="font-display text-[26px] leading-none">Sparks</h1>
+                  <p class="text-[10.5px] text-muted mt-1">{{ matchesList.length }} matches · {{ newLikesCount }} likes waiting</p>
+                </div>
+                <button class="btn-ghost !px-2.5 !py-2" @click="goldOpen = true" :class="{ 'text-amber-500': state.settings.gold }" aria-label="Lover's Gold">
+                  <iconify-icon icon="lucide:crown" class="text-[17px]"></iconify-icon>
+                  <span class="text-[10px]">Gold</span>
+                </button>
+              </div>
+
+              <div class="card grid grid-cols-3 divide-x hairline">
+                <div class="stat-card">
+                  <b>{{ matchesList.length }}</b><span>Matches</span>
+                </div>
+                <div class="stat-card border-x hairline">
+                  <b>{{ fmtCount(state.stats.likesReceived) }}</b><span>Likes</span>
+                </div>
+                <div class="stat-card">
+                  <b>{{ state.stats.superLikes }}</b><span>Super likes</span>
+                </div>
+              </div>
+
+              <!-- Likes you -->
+              <div v-if="likesList.length">
+                <div class="flex items-center justify-between mb-2">
+                  <h2 class="section-title">Likes you</h2>
+                  <button v-if="!state.settings.gold && likesList.length > 1" class="text-[10px] font-extrabold text-amber-500 flex items-center gap-1" @click="goldOpen = true">
+                    <iconify-icon icon="lucide:lock" class="text-[11px]"></iconify-icon> Unlock all
+                  </button>
+                </div>
+                <div class="flex gap-3 overflow-x-auto no-scrollbar pb-1 -mx-1 px-1">
+                  <div v-for="(u, i) in likesList" :key="u.id" class="like-tile" @click="openLikeTile(u, i)">
+                    <div class="absolute inset-0" :class="{ 'locked-blur': likeIsLocked(i) }">
+                      <div class="vibe-art" :style="{ background: slideBg(u, 0) }">
+                        <span class="orb o1"></span><span class="orb o2"></span>
+                        <div class="art-emoji">{{ u.emoji }}</div>
+                        <div class="art-grain"></div>
+                      </div>
+                    </div>
+                    <div class="absolute inset-x-0 bottom-0 p-2.5" :class="{ 'locked-blur': likeIsLocked(i) }">
+                      <div class="rounded-xl px-2 py-1.5 bg-black/35 backdrop-blur text-white">
+                        <p class="text-[11px] font-extrabold leading-tight">{{ u.name }}, {{ u.age }}</p>
+                        <p class="text-[8.5px] text-white/75 flex items-center gap-1"><span class="status-dot online !w-1.5 !h-1.5"></span>{{ u.distance }} km away</p>
+                      </div>
+                    </div>
+                    <div v-if="likeIsLocked(i)" class="absolute inset-0 z-[2] grid place-items-center">
+                      <div class="w-10 h-10 rounded-full bg-black/40 backdrop-blur border border-white/25 grid place-items-center text-white">
+                        <iconify-icon icon="lucide:lock" class="text-[18px]"></iconify-icon>
+                      </div>
+                    </div>
+                    <button v-else class="absolute top-2 right-2 z-[3] w-8 h-8 rounded-full bg-white/90 dark:bg-slate-900/85 text-rose grid place-items-center shadow-lg" @click.stop="likeBack(u)" aria-label="Like back">
+                      <iconify-icon icon="lucide:heart" class="fill-current text-[15px]"></iconify-icon>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Matches -->
+              <div>
+                <div class="flex items-center justify-between mb-2">
+                  <h2 class="section-title">Your matches</h2>
+                  <span class="text-[10px] text-muted font-bold">{{ matchesList.length }}</span>
+                </div>
+
+                <div v-if="matchesList.length" class="grid grid-cols-2 gap-3">
+                  <button v-for="u in matchesList" :key="u.id" class="match-card text-left" @click="openChat(u.id)">
+                    <div class="vibe-art" :style="{ background: slideBg(u, 0) }">
+                      <span class="orb o1"></span><span class="orb o2"></span>
+                      <img v-if="u.photo" :src="u.photo" alt="" class="absolute inset-0 w-full h-full object-cover" />
+                      <div v-else class="art-emoji">{{ u.emoji }}</div>
+                      <div class="art-grain"></div>
+                    </div>
+                    <span v-if="u.online" class="absolute top-2.5 right-2.5 z-[2] chip static !text-[8.5px] !py-0.5 !px-1.5 !bg-black/35 !border-white/20 !text-white backdrop-blur">
+                      <span class="status-dot online !w-1.5 !h-1.5"></span> now
+                    </span>
+                    <div class="match-overlay">
+                      <p class="font-display text-[19px] leading-none">{{ u.name }}, {{ u.age }}</p>
+                      <p class="text-[9px] text-white/70 mt-1">Matched {{ matchTimeAgo(u.id) }}</p>
+                      <div class="mt-2 flex items-center gap-1.5 text-[9px] font-bold text-white/85">
+                        <iconify-icon icon="lucide:message-circle" class="text-[11px]"></iconify-icon> Say hi
+                      </div>
+                    </div>
+                  </button>
+                </div>
+
+                <div v-else class="card p-6 text-center">
+                  <iconify-icon icon="lucide:hearts" class="text-[26px] text-rose"></iconify-icon>
+                  <p class="font-display text-xl mt-2">No matches yet</p>
+                  <p class="text-[10.5px] text-muted mt-1">Your next spark is one swipe away.</p>
+                  <button class="btn-primary mt-3 !py-2 !text-[11px]" @click="setTab('discover')">Start swiping</button>
+                </div>
+              </div>
+
+              <!-- Date idea -->
+              <div class="card relative overflow-hidden p-4">
+                <div class="absolute -top-10 -right-8 w-36 h-36 rounded-full bg-rose-300/30 blur-2xl"></div>
+                <div class="absolute -bottom-12 -left-10 w-32 h-32 rounded-full bg-fuchsia-300/25 blur-2xl"></div>
+                <div class="relative">
+                  <div class="flex items-center justify-between">
+                    <h2 class="section-title">Spark an idea</h2>
+                    <button class="icon-btn !w-8 !h-8" @click="generateIdea" aria-label="New date idea">
+                      <iconify-icon icon="lucide:refresh-cw" class="text-[15px]"></iconify-icon>
+                    </button>
+                  </div>
+                  <p class="text-[26px] leading-none mt-2">{{ dateIdea.emoji }}</p>
+                  <h3 class="font-display text-[21px] leading-tight mt-1.5">{{ dateIdea.title }}</h3>
+                  <p class="text-[11.5px] text-soft mt-1.5 leading-relaxed">{{ dateIdea.text }}</p>
+                  <p class="text-[9px] uppercase tracking-wider font-extrabold text-muted mt-3">{{ dateIdea.tag }}</p>
+                </div>
+              </div>
+            </section>
+
+            <!-- ================= MESSAGES ================= -->
+            <section v-else-if="tab === 'messages'" class="px-4 pt-2 pb-7">
+              <div class="flex items-center justify-between">
+                <div>
+                  <h1 class="font-display text-[26px] leading-none">Inbox</h1>
+                  <p class="text-[10.5px] text-muted mt-1">
+                    {{ unreadMessages ? unreadMessages + ' unread message' + (unreadMessages > 1 ? 's' : '') : 'All caught up, cutie.' }}
+                  </p>
+                </div>
+                <button class="icon-btn" @click="openSearch" aria-label="Search messages">
+                  <iconify-icon icon="lucide:search"></iconify-icon>
+                </button>
+              </div>
+
+              <div class="relative mt-3">
+                <iconify-icon icon="lucide:search" class="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted text-[17px]"></iconify-icon>
+                <input class="field !pl-10 !rounded-2xl" v-model.trim="inboxQuery" placeholder="Search your conversations…" />
+              </div>
+
+              <div v-if="activeNow.length" class="mt-3.5">
+                <p class="section-title mb-2">Active now</p>
+                <div class="flex gap-3.5 overflow-x-auto no-scrollbar py-1 -mx-1 px-1">
+                  <button v-for="u in activeNow" :key="u.id" class="flex flex-col items-center gap-1 w-[54px] flex-none" @click="openChat(u.id)">
+                    <div class="relative">
+                      <div class="story-ring">
+                        <div class="avatar w-[46px] h-[46px] text-lg" :style="avatarBg(u)">
+                          <img v-if="u.photo" :src="u.photo" alt="" /><span v-else>{{ u.emoji }}</span>
+                        </div>
+                      </div>
+                      <span class="status-dot online absolute bottom-1 right-1"></span>
+                    </div>
+                    <span class="text-[9px] font-bold text-soft truncate w-full">{{ u.name }}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="mt-3 space-y-0.5">
+                <button v-for="c in inbox" :key="c.user.id" class="w-full flex items-center gap-3 py-2.5 px-2 rounded-2xl hover:bg-white/55 dark:hover:bg-white/5 transition text-left" @click="openChat(c.user.id)">
+                  <div class="relative flex-none">
+                    <div class="avatar w-[50px] h-[50px] text-xl" :style="avatarBg(c.user)">
+                      <img v-if="c.user.photo" :src="c.user.photo" alt="" /><span v-else>{{ c.user.emoji }}</span>
+                    </div>
+                    <span v-if="c.user.online" class="status-dot online absolute bottom-0 right-0"></span>
+                  </div>
+                  <div class="flex-1 min-w-0">
+                    <div class="flex items-center justify-between gap-2">
+                      <div class="flex items-center gap-1 min-w-0">
+                        <span class="font-extrabold text-[12.5px] truncate">{{ c.user.name }}</span>
+                        <span v-if="c.user.verified" class="badge-verified"><iconify-icon icon="lucide:check"></iconify-icon></span>
+                      </div>
+                      <span class="text-[9px] text-muted flex-none">{{ c.last ? timeAgo(c.last.ts) : '' }}</span>
+                    </div>
+                    <div class="flex items-center justify-between gap-2 mt-0.5">
+                      <p class="text-[11px] text-muted truncate">
+                        <span v-if="isPeerTyping(c.user.id)" class="text-rose font-bold">typing…</span>
+                        <template v-else>
+                          <span v-if="c.last && c.last.from === 'me'" class="text-soft">You: </span>
+                          {{ c.last ? (c.last.text || (c.last.image ? '📷 Photo' : 'Say hi ✨')) : 'You matched — say hi ✨' }}
+                        </template>
+                      </p>
+                      <span v-if="c.unread" class="min-w-[17px] h-[17px] px-1 rounded-full rose-grad text-white text-[8.5px] font-extrabold grid place-items-center flex-none">{{ c.unread }}</span>
+                    </div>
+                  </div>
+                </button>
+
+                <div v-if="!inbox.length" class="card p-8 text-center mt-3">
+                  <iconify-icon icon="lucide:messages-square" class="text-[30px] text-muted"></iconify-icon>
+                  <p class="font-display text-xl mt-2">No conversations yet</p>
+                  <p class="text-[10.5px] text-muted mt-1">Match with someone and your story starts here.</p>
+                  <button class="btn-primary mt-4 !py-2.5 !text-[12px]" @click="setTab('discover')">Find your spark</button>
+                </div>
+              </div>
+            </section>
+
+            <!-- ================= PROFILE ================= -->
+            <section v-else-if="tab === 'profile'" class="pb-7">
+              <div class="profile-cover">
+                <div class="cover-art vibe-art" :style="{ background: profileCoverBg }">
+                  <span class="orb o1"></span><span class="orb o2"></span>
+                  <div class="art-emoji">{{ me.emoji }}</div>
+                  <div class="art-grain"></div>
+                </div>
+                <div class="absolute top-3 right-3 z-[3] flex gap-1.5">
+                  <button class="icon-btn !bg-white/75 dark:!bg-black/30 backdrop-blur" @click="openEdit" aria-label="Edit profile">
+                    <iconify-icon icon="lucide:pencil"></iconify-icon>
+                  </button>
+                  <button class="icon-btn !bg-white/75 dark:!bg-black/30 backdrop-blur" @click="openSettings" aria-label="Settings">
+                    <iconify-icon icon="lucide:settings"></iconify-icon>
+                  </button>
+                </div>
+              </div>
+
+              <div class="px-5 -mt-12 relative z-[2]">
+                <div class="flex items-end justify-between">
+                  <div class="story-ring">
+                    <div class="avatar w-[88px] h-[88px] text-3xl" :style="{ background: paletteGradient(me.palette) }">
+                      <img v-if="me.photo" :src="me.photo" alt="" /><span v-else>{{ me.emoji }}</span>
+                    </div>
+                  </div>
+                  <div class="flex gap-1.5 mb-1">
+                    <button class="btn-ghost !py-2 !px-3 !text-[10.5px]" @click="openEdit">
+                      <iconify-icon icon="lucide:pencil" class="text-[13px]"></iconify-icon> Edit
+                    </button>
+                    <button class="icon-circle !w-9 !h-9" @click="openSync" aria-label="Sync">
+                      <iconify-icon icon="lucide:smartphone" class="text-[16px]"></iconify-icon>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="mt-2 flex items-center gap-1.5">
+                  <h1 class="font-display text-[27px] leading-none">{{ me.name || 'You' }}<template v-if="me.age">, {{ me.age }}</template></h1>
+                  <span class="badge-verified"><iconify-icon icon="lucide:check"></iconify-icon></span>
+                </div>
+                <p class="text-[11px] text-muted mt-1 flex items-center gap-1.5 flex-wrap">
+                  <iconify-icon icon="lucide:map-pin" class="text-[12px]"></iconify-icon>{{ me.city || 'Somewhere lovely' }}
+                  <i class="dot-sep"></i>
+                  <iconify-icon icon="lucide:calendar" class="text-[12px]"></iconify-icon>Joined {{ joinedLabel }}
+                  <i class="dot-sep"></i>
+                  <span class="flex items-center gap-1"><span class="status-dot" :class="syncDotClass"></span>{{ syncModeLabel }}</span>
+                </p>
+                <p class="text-[12.5px] leading-relaxed text-soft mt-3">{{ me.bio || 'Your bio is a blank canvas — add a little magic in Edit profile.' }}</p>
+
+                <div class="flex flex-wrap gap-1.5 mt-3">
+                  <span v-for="tag in me.interests" :key="tag" class="chip static">{{ interestEmoji(tag) }} {{ tag }}</span>
+                </div>
+
+                <div class="card grid grid-cols-3 divide-x hairline mt-4">
+                  <div class="stat-card"><b>{{ matchesList.length }}</b><span>Matches</span></div>
+                  <div class="stat-card border-x hairline"><b>{{ fmtCount(state.stats.likesReceived) }}</b><span>Likes</span></div>
+                  <div class="stat-card"><b>{{ myPosts.length }}</b><span>Moments</span></div>
+                </div>
+
+                <div class="card p-4 mt-3">
+                  <div class="flex items-center justify-between">
+                    <div>
+                      <p class="text-[10px] font-extrabold uppercase tracking-wider text-muted">Profile strength</p>
+                      <p class="font-display text-[19px] mt-0.5">{{ profileCompletion }}% <span class="text-[10px] font-sans font-bold text-muted">complete</span></p>
+                    </div>
+                    <div class="w-12 h-12 rounded-full grid place-items-center relative">
+                      <svg viewBox="0 0 40 40" class="w-12 h-12 -rotate-90">
+                        <circle cx="20" cy="20" r="16" fill="none" stroke="var(--ring-track)" stroke-width="4" />
+                        <circle cx="20" cy="20" r="16" fill="none" stroke="url(#pg)" stroke-width="4" stroke-linecap="round"
+                          :stroke-dasharray="100.5" :stroke-dashoffset="100.5 - (100.5 * profileCompletion / 100)" />
+                        <defs>
+                          <linearGradient id="pg" x1="0" y1="0" x2="1" y2="1">
+                            <stop offset="0%" stop-color="#fb7185" /><stop offset="100%" stop-color="#a855f7" />
+                          </linearGradient>
+                        </defs>
+                      </svg>
+                      <iconify-icon icon="lucide:sparkles" class="absolute text-[14px] text-rose"></iconify-icon>
+                    </div>
+                  </div>
+                  <p class="text-[10px] text-muted mt-1.5">
+                    {{ profileCompletion >= 90 ? 'You’re glowing. Profiles like yours get 3× more matches.' : 'Add a photo and a prompt to triple your matches.' }}
+                  </p>
+                  <div class="progress-track mt-2"><div class="progress-fill" :style="{ width: profileCompletion + '%' }"></div></div>
+                </div>
+
+                <div v-if="me.prompt && me.prompt.a" class="card p-4 mt-3">
+                  <p class="text-[9.5px] font-extrabold uppercase tracking-wider text-muted">{{ me.prompt.q }}</p>
+                  <p class="font-display text-[18px] leading-snug mt-1.5">“{{ me.prompt.a }}”</p>
+                </div>
+
+                <div class="flex items-center justify-between mt-5 mb-2">
+                  <h2 class="section-title">Your moments</h2>
+                  <button class="text-[10px] font-extrabold text-rose" @click="openComposer('post')">+ Share</button>
+                </div>
+                <div v-if="myPosts.length" class="photo-grid">
+                  <button v-for="p in myPosts" :key="p.id" @click="openPostDetail(p)" class="relative">
+                    <img v-if="p.media.type === 'image'" :src="p.media.image" alt="" class="absolute inset-0 w-full h-full object-cover" />
+                    <div v-else class="vibe-art" :style="{ background: p.media.bg }">
+                      <span class="orb o1"></span><div class="art-emoji">{{ p.media.emoji }}</div><div class="art-grain"></div>
+                    </div>
+                  </button>
+                </div>
+                <button v-else class="w-full card p-5 text-center" @click="openComposer('post')">
+                  <iconify-icon icon="lucide:image-plus" class="text-[24px] text-rose"></iconify-icon>
+                  <p class="text-[11px] font-bold mt-1.5">Share your first moment</p>
+                  <p class="text-[9.5px] text-muted">A vibe, a place, a tiny joy.</p>
+                </button>
+
+                <button class="card w-full p-4 mt-5 flex items-center gap-3 text-left" @click="openSync">
+                  <div class="w-10 h-10 rounded-xl grid place-items-center text-emerald-500 bg-emerald-50 dark:bg-emerald-500/10 flex-none">
+                    <iconify-icon icon="lucide:smartphone" class="text-[18px]"></iconify-icon>
+                  </div>
+                  <div class="flex-1 min-w-0">
+                    <p class="text-[11.5px] font-extrabold">Connected devices</p>
+                    <p class="text-[9.5px] text-muted truncate">{{ syncModeLabel }} · {{ roomLabel }} · {{ connectedCount }} device{{ connectedCount === 1 ? '' : 's' }}</p>
+                  </div>
+                  <iconify-icon icon="lucide:chevron-right" class="text-muted"></iconify-icon>
+                </button>
+
+                <button class="btn-ghost w-full mt-2.5 !text-[11px]" @click="openSettings">
+                  <iconify-icon icon="lucide:settings"></iconify-icon> Settings & privacy
+                </button>
+                <p class="text-center text-[9px] text-muted mt-4">Lover's.app · local-first demo · made with ♥</p>
+              </div>
+            </section>
+          </div>
+        </transition>
+      </main>
+
+      <!-- Bottom navigation -->
+      <nav class="app-nav">
+        <button class="nav-btn" :class="{ active: tab === 'discover' }" @click="setTab('discover')">
+          <iconify-icon icon="lucide:compass"></iconify-icon><span>Discover</span>
+        </button>
+        <button class="nav-btn" :class="{ active: tab === 'feed' }" @click="setTab('feed')">
+          <iconify-icon icon="lucide:home"></iconify-icon><span>Moments</span>
+        </button>
+        <button class="nav-btn" :class="{ active: tab === 'matches' }" @click="setTab('matches')">
+          <iconify-icon icon="lucide:heart"></iconify-icon><span>Matches</span>
+          <span v-if="newLikesCount" class="nav-badge">{{ newLikesCount > 9 ? '9+' : newLikesCount }}</span>
+        </button>
+        <button class="nav-btn" :class="{ active: tab === 'messages' }" @click="setTab('messages')">
+          <iconify-icon icon="lucide:message-circle"></iconify-icon><span>Messages</span>
+          <span v-if="unreadMessages" class="nav-badge">{{ unreadMessages > 9 ? '9+' : unreadMessages }}</span>
+        </button>
+        <button class="nav-btn" :class="{ active: tab === 'profile' }" @click="setTab('profile')">
+          <iconify-icon icon="lucide:user"></iconify-icon><span>You</span>
+        </button>
+      </nav>
+
+      <!-- ============================================================
+           CHAT THREAD
+           ============================================================ -->
+      <transition name="slideup">
+        <div v-if="chatUser" class="chat-shell">
+          <header class="chat-header">
+            <button class="icon-btn !w-8 !h-8" @click="closeChat" aria-label="Back">
+              <iconify-icon icon="lucide:arrow-left"></iconify-icon>
+            </button>
+            <button class="relative flex-none" @click="openUserSheet(chatUser)" aria-label="Profile">
+              <div class="avatar w-9 h-9 text-base" :style="avatarBg(chatUser)">
+                <img v-if="chatUser.photo" :src="chatUser.photo" alt="" /><span v-else>{{ chatUser.emoji }}</span>
+              </div>
+              <span v-if="chatUser.online" class="status-dot online absolute -bottom-0.5 -right-0.5"></span>
+            </button>
+            <button class="flex-1 min-w-0 text-left" @click="openUserSheet(chatUser)">
+              <div class="flex items-center gap-1">
+                <p class="font-extrabold text-[12.5px] truncate">{{ chatUser.name }}</p>
+                <span v-if="chatUser.verified" class="badge-verified"><iconify-icon icon="lucide:check"></iconify-icon></span>
+              </div>
+              <p class="text-[9.5px] font-semibold" :class="chatUser.online ? 'text-emerald-500' : 'text-muted'">{{ chatStatus }}</p>
+            </button>
+            <button class="icon-btn" @click="startCall('voice')" aria-label="Voice call">
+              <iconify-icon icon="lucide:phone"></iconify-icon>
+            </button>
+            <button class="icon-btn" @click="startCall('video')" aria-label="Video call">
+              <iconify-icon icon="lucide:video"></iconify-icon>
+            </button>
+            <button class="icon-btn" @click="openUserSheet(chatUser)" aria-label="Details">
+              <iconify-icon icon="lucide:info"></iconify-icon>
+            </button>
+          </header>
+
+          <div ref="chatScroll" class="chat-body no-scrollbar">
+            <div class="text-center pb-3">
+              <div class="story-ring mx-auto">
+                <div class="avatar w-[66px] h-[66px] text-2xl" :style="avatarBg(chatUser)">
+                  <img v-if="chatUser.photo" :src="chatUser.photo" alt="" /><span v-else>{{ chatUser.emoji }}</span>
+                </div>
+              </div>
+              <p class="text-[10px] text-muted mt-2">You matched with <b class="text-ink">{{ chatUser.name }}</b> · {{ matchTimeAgo(chatUser.id) }}</p>
+              <button class="chip mt-2" @click="openUserSheet(chatUser)">View profile</button>
+            </div>
+
+            <template v-for="(m, i) in activeMessages" :key="m.id">
+              <div v-if="needsDay(m, i)" class="day-divider">{{ dayLabel(m.ts) }}</div>
+              <div class="msg-row" :class="{ me: m.from === 'me' }">
+                <div v-if="m.from === 'them'" class="avatar w-[22px] h-[22px] text-[10px] flex-none mb-1" :style="avatarBg(chatUser)">
+                  <img v-if="chatUser.photo" :src="chatUser.photo" alt="" /><span v-else>{{ chatUser.emoji }}</span>
+                </div>
+                <div class="msg-wrap">
+                  <div class="bubble" :class="m.from === 'me' ? 'me' : 'them'">
+                    <img v-if="m.image" :src="m.image" alt="Shared photo" @click="lightboxSrc = m.image" />
+                    <p v-if="m.text">{{ m.text }}</p>
+                    <span class="msg-time">
+                      {{ clockTime(m.ts) }}
+                      <iconify-icon v-if="m.from === 'me'" :icon="m.readAt ? 'lucide:check-check' : 'lucide:check'" class="align-middle"></iconify-icon>
+                    </span>
+                    <span v-if="m.reaction" class="msg-reaction">{{ m.reaction }}</span>
+                    <span class="msg-actions"><button @click.stop="reactMessage(m)" aria-label="React">❤</button></span>
+                  </div>
+                </div>
+              </div>
+            </template>
+
+            <div v-if="isPeerTyping(chatUser.id)" class="msg-row">
+              <div class="avatar w-[22px] h-[22px] text-[10px] flex-none mb-1" :style="avatarBg(chatUser)">
+                <span>{{ chatUser.emoji }}</span>
+              </div>
+              <div class="bubble them typing-dots"><i></i><i></i><i></i></div>
+            </div>
+          </div>
+
+          <div v-if="emojiOpen" class="emoji-pop no-scrollbar">
+            <button v-for="e in CHAT_EMOJIS" :key="e" @click="insertChatEmoji(e)">{{ e }}</button>
+          </div>
+
+          <div class="chat-composer">
+            <input type="file" ref="chatImageInput" accept="image/*" class="hidden" @change="onChatImage" />
+            <button class="icon-btn !w-9 !h-9" @click="pickImage(chatImageInput)" aria-label="Send photo">
+              <iconify-icon icon="lucide:image-plus" class="text-[19px]"></iconify-icon>
+            </button>
+            <button class="icon-btn !w-9 !h-9" :class="{ 'text-rose': emojiOpen }" @click="emojiOpen = !emojiOpen" aria-label="Emoji">
+              <iconify-icon icon="lucide:smile" class="text-[19px]"></iconify-icon>
+            </button>
+            <input class="field" v-model="chatDraft" @keyup.enter="sendMessage" :placeholder="'Message ' + chatUser.name + '…'" maxlength="500" />
+            <button class="send-btn" :disabled="!chatDraft.trim()" @click="sendMessage" aria-label="Send">
+              <iconify-icon icon="lucide:send" class="text-[18px]"></iconify-icon>
+            </button>
+          </div>
+        </div>
+      </transition>
+
+      <!-- ============================================================
+           STORY VIEWER
+           ============================================================ -->
+      <transition name="fade">
+        <div v-if="storyViewer && activeStoryGroup" class="story-viewer">
+          <transition name="story-slide" mode="out-in">
+            <div :key="storyViewer.index" class="absolute inset-0">
+              <div class="vibe-art" :style="{ background: activeStorySlide.bg }">
+                <span class="orb o1"></span><span class="orb o2"></span><span class="orb o3"></span>
+                <img v-if="activeStorySlide.image" :src="activeStorySlide.image" alt="" class="absolute inset-0 w-full h-full object-cover" />
+                <div v-else class="art-emoji">{{ activeStorySlide.emoji }}</div>
+                <div class="art-grain"></div>
+              </div>
+              <div class="absolute inset-0 bg-gradient-to-b from-black/55 via-transparent to-black/75 pointer-events-none"></div>
+            </div>
+          </transition>
+
+          <div class="story-bars">
+            <i v-for="(s, i) in activeStoryGroup.slides" :key="i">
+              <span :style="{ width: storyBarWidth(i) + '%' }"></span>
+            </i>
+          </div>
+
+          <div class="absolute top-7 left-4 right-4 z-10 flex items-center gap-2.5">
+            <div class="avatar w-9 h-9 text-base ring-2 ring-white/30" :style="avatarBg(activeStoryUser)">
+              <img v-if="activeStoryUser.photo" :src="activeStoryUser.photo" alt="" /><span v-else>{{ activeStoryUser.emoji }}</span>
+            </div>
+            <div class="flex-1 min-w-0">
+              <p class="text-[12px] font-extrabold truncate">{{ activeStoryUser.name }}</p>
+              <p class="text-[9px] text-white/60">{{ timeAgo(activeStoryGroup.createdAt) }} · {{ activeStoryGroup.slides.length }} moments</p>
+            </div>
+            <button class="icon-btn !w-8 !h-8 !text-white" @click="closeStory" aria-label="Close story">
+              <iconify-icon icon="lucide:x" class="text-[20px]"></iconify-icon>
+            </button>
+          </div>
+
+          <button class="absolute inset-y-0 left-0 w-[38%] z-[5]" @click="storyPrev" aria-label="Previous story"></button>
+          <button class="absolute inset-y-0 right-0 w-[38%] z-[5]" @click="storyNext" aria-label="Next story"></button>
+
+          <div class="absolute bottom-0 inset-x-0 z-10 px-4 pb-7">
+            <p class="font-display text-[24px] leading-tight text-white text-balance">{{ activeStorySlide.caption }}</p>
+            <div class="mt-4 flex items-center gap-2">
+              <button v-for="r in ['❤️', '🔥', '😍', '🥰']" :key="r" class="w-10 h-10 rounded-full bg-white/15 border border-white/25 backdrop-blur grid place-items-center text-[17px] active:scale-90 transition" @click="reactStory(r)">{{ r }}</button>
+              <button class="ml-auto chip !bg-white/15 !border-white/25 !text-white !text-[10px]" @click="viewStoryProfile">
+                View profile <iconify-icon icon="lucide:chevron-right"></iconify-icon>
+              </button>
+            </div>
+          </div>
+        </div>
+      </transition>
+
+      <!-- ============================================================
+           NOTIFICATIONS SHEET
+           ============================================================ -->
+      <transition name="fade">
+        <div v-if="notificationsOpen" class="overlay" @click.self="notificationsOpen = false">
+          <div class="sheet animate-pop">
+            <div class="sheet-grab"></div>
+            <div class="flex items-center justify-between">
+              <div>
+                <h2 class="font-display text-[24px] leading-none">Notifications</h2>
+                <p class="text-[10px] text-muted mt-1">{{ unreadNotifications }} unread · pop-up alerts on</p>
+              </div>
+              <div class="flex gap-1">
+                <button class="btn-ghost !py-1.5 !px-2.5 !text-[10px]" @click="markAllNotificationsRead">Mark all</button>
+                <button class="icon-btn !w-8 !h-8" @click="notificationsOpen = false" aria-label="Close">
+                  <iconify-icon icon="lucide:x"></iconify-icon>
+                </button>
+              </div>
+            </div>
+
+            <div class="mt-3 space-y-1.5">
+              <button v-for="n in state.notifications" :key="n.id" class="w-full flex items-start gap-3 p-2.5 rounded-2xl text-left transition hover:bg-white/60 dark:hover:bg-white/5"
+                :class="{ 'bg-rose-50/60 dark:bg-rose-500/5': !n.read }" @click="clickNotification(n)">
+                <div class="w-9 h-9 rounded-xl grid place-items-center flex-none text-white" :class="notifTint(n.type)">
+                  <iconify-icon :icon="notifIcon(n.type)" class="text-[17px]"></iconify-icon>
+                </div>
+                <div class="flex-1 min-w-0">
+                  <p class="text-[11.5px] font-extrabold leading-tight">{{ n.title }}</p>
+                  <p class="text-[10px] text-muted mt-0.5 leading-snug">{{ n.text }}</p>
+                  <p class="text-[8.5px] uppercase tracking-wider font-bold text-muted mt-1">{{ timeAgo(n.ts) }}</p>
+                </div>
+                <span v-if="!n.read" class="w-2 h-2 rounded-full rose-grad mt-1 flex-none"></span>
+              </button>
+
+              <div v-if="!state.notifications.length" class="py-10 text-center">
+                <iconify-icon icon="lucide:bell-off" class="text-[28px] text-muted"></iconify-icon>
+                <p class="text-[11px] font-bold mt-2">Nothing here yet</p>
+                <p class="text-[9.5px] text-muted">Likes, matches and messages will land here.</p>
+              </div>
+            </div>
+
+            <div class="mt-3 pt-3 border-t hairline flex items-center justify-between gap-2">
+              <p class="text-[9.5px] text-muted leading-snug">Get alerts even when Lover's.app is in the background.</p>
+              <button v-if="browserNotifyState !== 'granted'" class="btn-ghost !text-[10px] !py-2 flex-none" @click="requestBrowserNotify">
+                <iconify-icon icon="lucide:bell-ring"></iconify-icon> Enable
+              </button>
+              <span v-else class="chip static !text-[9.5px] !py-1"><iconify-icon icon="lucide:check" class="text-emerald-500"></iconify-icon> Enabled</span>
+            </div>
+            <button v-if="state.notifications.length" class="w-full text-center text-[10px] font-bold text-muted hover:text-rose mt-3" @click="clearNotifications">Clear all notifications</button>
+          </div>
+        </div>
+      </transition>
+
+      <!-- ============================================================
+           SEARCH
+           ============================================================ -->
+      <transition name="fade">
+        <div v-if="searchOpen" class="overlay !items-stretch !p-0 sm:!items-center" @click.self="closeSearch">
+          <div class="w-full h-full sm:h-[78dvh] sm:max-h-[720px] bg-[var(--surface-solid)] sm:rounded-[30px] flex flex-col overflow-hidden animate-pop">
+            <div class="flex items-center gap-2 px-4 pt-4 pb-3 border-b hairline flex-none">
+              <div class="relative flex-1">
+                <iconify-icon icon="lucide:search" class="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted text-[17px]"></iconify-icon>
+                <input ref="searchInput" class="field !pl-10 !rounded-2xl" v-model.trim="searchQuery" placeholder="People, interests, moments…" />
+              </div>
+              <button class="icon-btn" @click="closeSearch" aria-label="Close search">
+                <iconify-icon icon="lucide:x"></iconify-icon>
+              </button>
+            </div>
+
+            <div class="flex-1 overflow-y-auto no-scrollbar p-4">
+              <div v-if="!searchQuery" class="space-y-4">
+                <div>
+                  <p class="section-title mb-2">Trending vibes</p>
+                  <div class="flex flex-wrap gap-1.5">
+                    <button v-for="t in ['coffee', 'goldenhour', 'hiking', 'music', 'art', 'travel']" :key="t" class="chip" @click="searchQuery = t">#{{ t }}</button>
+                  </div>
+                </div>
+                <div>
+                  <p class="section-title mb-2">People near you</p>
+                  <div class="space-y-1">
+                    <button v-for="u in state.users.filter(x => x.online).slice(0, 4)" :key="u.id" class="w-full flex items-center gap-2.5 p-2 rounded-xl hover:bg-white/60 dark:hover:bg-white/5" @click="openUserSheet(u); closeSearch()">
+                      <div class="avatar w-9 h-9 text-base" :style="avatarBg(u)">
+                        <img v-if="u.photo" :src="u.photo" alt="" /><span v-else>{{ u.emoji }}</span>
+                      </div>
+                      <div class="text-left flex-1 min-w-0">
+                        <p class="text-[11.5px] font-extrabold">{{ u.name }}, {{ u.age }}</p>
+                        <p class="text-[9.5px] text-muted truncate">{{ u.role }} · {{ u.city }}</p>
+                      </div>
+                      <span class="status-dot online"></span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <template v-else>
+                <p class="section-title mb-2">People</p>
+                <div class="space-y-1">
+                  <button v-for="u in searchUsers" :key="u.id" class="w-full flex items-center gap-2.5 p-2 rounded-xl hover:bg-white/60 dark:hover:bg-white/5" @click="openUserSheet(u); closeSearch()">
+                    <div class="avatar w-10 h-10 text-base" :style="avatarBg(u)">
+                      <img v-if="u.photo" :src="u.photo" alt="" /><span v-else>{{ u.emoji }}</span>
+                    </div>
+                    <div class="text-left flex-1 min-w-0">
+                      <div class="flex items-center gap-1">
+                        <p class="text-[12px] font-extrabold truncate">{{ u.name }}, {{ u.age }}</p>
+                        <span v-if="u.verified" class="badge-verified"><iconify-icon icon="lucide:check"></iconify-icon></span>
+                      </div>
+                      <p class="text-[9.5px] text-muted truncate">{{ u.interests.join(' · ') }}</p>
+                    </div>
+                    <span v-if="u.online" class="status-dot online"></span>
+                  </button>
+                  <p v-if="!searchUsers.length" class="text-[10.5px] text-muted py-2">No people matched “{{ searchQuery }}”.</p>
+                </div>
+
+                <p class="section-title mb-2 mt-5">Moments</p>
+                <div v-if="searchPosts.length" class="grid grid-cols-3 gap-1">
+                  <button v-for="p in searchPosts" :key="p.id" class="relative aspect-square rounded-xl overflow-hidden" @click="openPostDetail(p); closeSearch()">
+                    <img v-if="p.media.type === 'image'" :src="p.media.image" alt="" class="w-full h-full object-cover" />
+                    <div v-else class="vibe-art" :style="{ background: p.media.bg }">
+                      <span class="orb o1"></span><div class="art-emoji !text-[34px]">{{ p.media.emoji }}</div><div class="art-grain"></div>
+                    </div>
+                  </button>
+                </div>
+                <p v-else class="text-[10.5px] text-muted py-2">No moments matched “{{ searchQuery }}”.</p>
+              </template>
+            </div>
+          </div>
+        </div>
+      </transition>
+
+      <!-- ============================================================
+           FILTERS
+           ============================================================ -->
+      <transition name="fade">
+        <div v-if="filtersOpen" class="overlay" @click.self="filtersOpen = false">
+          <div class="sheet animate-pop">
+            <div class="sheet-grab"></div>
+            <div class="flex items-center justify-between">
+              <div>
+                <h2 class="font-display text-[24px] leading-none">Tune your feed</h2>
+                <p class="text-[10px] text-muted mt-1">{{ discoverPool.length }} people fit right now</p>
+              </div>
+              <button class="icon-btn !w-8 !h-8" @click="filtersOpen = false" aria-label="Close">
+                <iconify-icon icon="lucide:x"></iconify-icon>
+              </button>
+            </div>
+
+            <div class="mt-5 space-y-5">
+              <div>
+                <div class="flex items-center justify-between mb-2">
+                  <label class="field-label !mb-0">Age range</label>
+                  <span class="text-[10.5px] font-extrabold text-rose">{{ state.filters.ageMin }} – {{ state.filters.ageMax }}</span>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                  <input type="range" min="18" max="60" v-model.number="state.filters.ageMin" />
+                  <input type="range" min="18" max="60" v-model.number="state.filters.ageMax" />
+                </div>
+              </div>
+              <div>
+                <div class="flex items-center justify-between mb-2">
+                  <label class="field-label !mb-0">Distance</label>
+                  <span class="text-[10.5px] font-extrabold text-rose">{{ state.filters.distance }} km</span>
+                </div>
+                <input type="range" min="1" max="200" v-model.number="state.filters.distance" />
+              </div>
+              <div class="flex items-center justify-between">
+                <div>
+                  <p class="text-[11.5px] font-extrabold">Online now</p>
+                  <p class="text-[9.5px] text-muted">Only show people who are active.</p>
+                </div>
+                <button class="switch" :class="{ on: state.filters.onlineOnly }" @click="state.filters.onlineOnly = !state.filters.onlineOnly" aria-label="Online only"><span></span></button>
+              </div>
+              <div>
+                <label class="field-label">Interests</label>
+                <div class="flex flex-wrap gap-1.5">
+                  <button v-for="tag in INTERESTS" :key="tag" class="chip" :class="{ active: state.filters.interests.includes(tag) }" @click="toggleFilterInterest(tag)">{{ tag }}</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="flex gap-2 mt-5">
+              <button class="btn-ghost flex-1 !py-3 !text-[11px]" @click="resetFilters">Reset</button>
+              <button class="btn-primary flex-[2] !py-3 !text-[12px]" @click="applyFilters">
+                <iconify-icon icon="lucide:sparkles"></iconify-icon> Show my matches
+              </button>
+            </div>
+          </div>
+        </div>
+      </transition>
+
+      <!-- ============================================================
+           CREATE POST / STORY
+           ============================================================ -->
+      <transition name="fade">
+        <div v-if="composerOpen" class="overlay" @click.self="composerOpen = false">
+          <div class="sheet animate-pop">
+            <div class="sheet-grab"></div>
+            <div class="flex items-center justify-between">
+              <h2 class="font-display text-[23px] leading-none">Share a moment</h2>
+              <button class="icon-btn !w-8 !h-8" @click="composerOpen = false" aria-label="Close">
+                <iconify-icon icon="lucide:x"></iconify-icon>
+              </button>
+            </div>
+
+            <div class="flex gap-1 p-1 rounded-full bg-black/5 dark:bg-white/5 mt-3">
+              <button class="flex-1 py-1.5 rounded-full text-[11px] font-extrabold transition" :class="composerMode === 'post' ? 'bg-white dark:bg-slate-800 shadow-sm text-rose' : 'text-muted'" @click="setComposerMode('post')">Feed post</button>
+              <button class="flex-1 py-1.5 rounded-full text-[11px] font-extrabold transition" :class="composerMode === 'story' ? 'bg-white dark:bg-slate-800 shadow-sm text-rose' : 'text-muted'" @click="setComposerMode('story')">Story · 24h</button>
+            </div>
+
+            <div class="relative mt-3 rounded-2xl overflow-hidden aspect-[1/0.9] bg-[#f6dfe7]">
+              <img v-if="composerForm.photo" :src="composerForm.photo" alt="" class="absolute inset-0 w-full h-full object-cover" />
+              <div v-else class="vibe-art" :style="{ background: composerBg }">
+                <span class="orb o1"></span><span class="orb o2"></span><span class="orb o3"></span>
+                <div class="art-emoji !text-[86px]">{{ composerForm.emoji }}</div>
+                <div class="art-grain"></div>
+              </div>
+              <div class="absolute inset-x-0 bottom-0 p-3 bg-gradient-to-t from-black/60 to-transparent flex items-end justify-between">
+                <p class="text-white text-[10px] font-bold">{{ composerMode === 'story' ? 'Your story, your vibe' : 'Make it feel like you' }}</p>
+                <label class="btn-ghost !py-1.5 !px-2.5 !text-[9.5px] !bg-white/20 !border-white/30 !text-white cursor-pointer backdrop-blur">
+                  <iconify-icon icon="lucide:upload"></iconify-icon> Photo
+                  <input type="file" accept="image/*" class="hidden" @change="onComposerPhoto" />
+                </label>
+              </div>
+            </div>
+
+            <div v-if="!composerForm.photo" class="mt-3">
+              <p class="field-label">Pick a vibe</p>
+              <div class="flex flex-wrap gap-1.5">
+                <button v-for="e in COMPOSER_EMOJIS" :key="e" class="w-9 h-9 rounded-xl grid place-items-center text-[19px] transition"
+                  :class="composerForm.emoji === e ? 'bg-rose-soft ring-1 ring-rose-300' : 'hover:bg-black/5 dark:hover:bg-white/10'" @click="composerForm.emoji = e">{{ e }}</button>
+              </div>
+              <div class="flex gap-2 mt-2.5">
+                <button v-for="(p, i) in PALETTES" :key="i" class="flex-1 h-7 rounded-lg ring-2 transition"
+                  :class="composerForm.palette === i ? 'ring-rose-400 scale-[1.02]' : 'ring-transparent'" :style="{ background: paletteCss(p) }" @click="composerForm.palette = i" aria-label="Color palette"></button>
+              </div>
+            </div>
+            <button v-else class="text-[10px] font-bold text-muted mt-2 hover:text-rose" @click="composerForm.photo = null">Use a vibe instead</button>
+
+            <div class="mt-3">
+              <div class="flex items-center justify-between mb-1">
+                <label class="field-label !mb-0">Caption</label>
+                <span class="text-[9px] text-muted">{{ (composerForm.caption || '').length }}/200</span>
+              </div>
+              <textarea class="field" rows="2.5" maxlength="200" v-model.trim="composerForm.caption" :placeholder="composerMode === 'story' ? 'A little thought for your story…' : 'What made you smile today?'"></textarea>
+            </div>
+
+            <div v-if="composerMode === 'post'" class="mt-3">
+              <label class="field-label">Location</label>
+              <div class="relative">
+                <iconify-icon icon="lucide:map-pin" class="absolute left-3.5 top-1/2 -translate-y-1/2 text-rose text-[15px]"></iconify-icon>
+                <input class="field !pl-9" v-model.trim="composerForm.location" maxlength="40" placeholder="Add a place" />
+              </div>
+            </div>
+
+            <div class="mt-3">
+              <label class="field-label">Tags</label>
+              <div class="flex flex-wrap gap-1.5">
+                <button v-for="t in TAG_SUGGESTIONS" :key="t" class="chip" :class="{ active: composerForm.tags.includes(t) }" @click="toggleComposerTag(t)">#{{ t }}</button>
+              </div>
+            </div>
+
+            <button class="btn-primary w-full mt-4" :disabled="composerBusy" @click="publishPost">
+              <iconify-icon :icon="composerMode === 'story' ? 'lucide:circle-plus' : 'lucide:send'"></iconify-icon>
+              {{ composerBusy ? 'Sharing…' : (composerMode === 'story' ? 'Add to my story' : 'Share with the feed') }}
+            </button>
+          </div>
+        </div>
+      </transition>
+
+      <!-- ============================================================
+           EDIT PROFILE
+           ============================================================ -->
+      <transition name="fade">
+        <div v-if="editOpen" class="overlay" @click.self="editOpen = false">
+          <div class="sheet animate-pop">
+            <div class="sheet-grab"></div>
+            <div class="flex items-center justify-between">
+              <h2 class="font-display text-[23px] leading-none">Edit profile</h2>
+              <button class="icon-btn !w-8 !h-8" @click="editOpen = false" aria-label="Close">
+                <iconify-icon icon="lucide:x"></iconify-icon>
+              </button>
+            </div>
+
+            <div class="flex items-center gap-4 mt-4">
+              <div class="story-ring own">
+                <div class="avatar w-[72px] h-[72px] text-3xl" :style="{ background: paletteGradient(editForm.palette) }">
+                  <img v-if="editForm.photo" :src="editForm.photo" alt="" /><span v-else>{{ editForm.emoji }}</span>
+                </div>
+              </div>
+              <div class="flex-1">
+                <div class="flex flex-wrap gap-1">
+                  <button v-for="e in AVATAR_EMOJIS" :key="e" class="w-7 h-7 rounded-lg grid place-items-center text-[16px] hover:bg-black/5 dark:hover:bg-white/10"
+                    :class="{ 'bg-rose-soft ring-1 ring-rose-300': editForm.emoji === e }" @click="editForm.emoji = e">{{ e }}</button>
+                </div>
+                <div class="flex gap-1.5 mt-2">
+                  <button v-for="(p, i) in PALETTES" :key="i" class="w-5 h-5 rounded-full ring-2 ring-white dark:ring-slate-900"
+                    :class="{ 'scale-110': editForm.palette === i }" :style="{ background: paletteCss(p) }" @click="editForm.palette = i" aria-label="Palette"></button>
+                </div>
+                <label class="text-[9.5px] font-bold text-rose mt-2 inline-flex items-center gap-1 cursor-pointer">
+                  <iconify-icon icon="lucide:camera"></iconify-icon> Add photo
+                  <input type="file" accept="image/*" class="hidden" @change="onEditPhoto" />
+                </label>
+                <button v-if="editForm.photo" class="text-[9.5px] font-bold text-muted ml-2" @click="editForm.photo = null">Remove</button>
+              </div>
+            </div>
+
+            <div class="mt-4 space-y-3">
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label class="field-label">Name</label>
+                  <input class="field" v-model.trim="editForm.name" maxlength="18" />
+                </div>
+                <div>
+                  <label class="field-label">Age</label>
+                  <input class="field" type="number" min="18" max="99" v-model.number="editForm.age" />
+                </div>
+              </div>
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label class="field-label">City</label>
+                  <input class="field" v-model.trim="editForm.city" maxlength="32" />
+                </div>
+                <div>
+                  <label class="field-label">Role / passion</label>
+                  <input class="field" v-model.trim="editForm.role" maxlength="30" placeholder="Designer, dreamer…" />
+                </div>
+              </div>
+              <div>
+                <label class="field-label">Bio</label>
+                <textarea class="field" rows="3" maxlength="160" v-model.trim="editForm.bio"></textarea>
+              </div>
+              <div>
+                <label class="field-label">Interests</label>
+                <div class="flex flex-wrap gap-1.5">
+                  <button v-for="tag in INTERESTS" :key="tag" class="chip" :class="{ active: editForm.interests.includes(tag) }" @click="toggleEditInterest(tag)">{{ tag }}</button>
+                </div>
+              </div>
+              <div>
+                <label class="field-label">Profile prompt</label>
+                <select class="field mb-2" v-model="editForm.promptQ">
+                  <option v-for="q in PROMPT_QUESTIONS" :key="q">{{ q }}</option>
+                </select>
+                <input class="field" v-model.trim="editForm.promptA" maxlength="90" placeholder="Your answer…" />
+              </div>
+            </div>
+
+            <button class="btn-primary w-full mt-4" @click="saveProfile">Save changes</button>
+          </div>
+        </div>
+      </transition>
+
+      <!-- ============================================================
+           SETTINGS
+           ============================================================ -->
+      <transition name="fade">
+        <div v-if="settingsOpen" class="overlay" @click.self="settingsOpen = false">
+          <div class="sheet animate-pop">
+            <div class="sheet-grab"></div>
+            <div class="flex items-center justify-between">
+              <h2 class="font-display text-[23px] leading-none">Settings</h2>
+              <button class="icon-btn !w-8 !h-8" @click="settingsOpen = false" aria-label="Close">
+                <iconify-icon icon="lucide:x"></iconify-icon>
+              </button>
+            </div>
+
+            <div class="mt-4 space-y-1">
+              <div class="flex items-center gap-3 p-3 rounded-2xl hover:bg-white/50 dark:hover:bg-white/5">
+                <div class="icon-circle !w-9 !h-9"><iconify-icon :icon="state.settings.dark ? 'lucide:moon' : 'lucide:sun'" class="text-[16px]"></iconify-icon></div>
+                <div class="flex-1"><p class="text-[11.5px] font-extrabold">Night mode</p><p class="text-[9.5px] text-muted">Softer on the eyes after dark.</p></div>
+                <button class="switch" :class="{ on: state.settings.dark }" @click="toggleDark" aria-label="Dark mode"><span></span></button>
+              </div>
+              <div class="flex items-center gap-3 p-3 rounded-2xl hover:bg-white/50 dark:hover:bg-white/5">
+                <div class="icon-circle !w-9 !h-9"><iconify-icon icon="lucide:volume-2" class="text-[16px]"></iconify-icon></div>
+                <div class="flex-1"><p class="text-[11.5px] font-extrabold">Sounds</p><p class="text-[9.5px] text-muted">Playful chimes for likes and messages.</p></div>
+                <button class="switch" :class="{ on: state.settings.sound }" @click="state.settings.sound = !state.settings.sound" aria-label="Sounds"><span></span></button>
+              </div>
+              <div class="flex items-center gap-3 p-3 rounded-2xl hover:bg-white/50 dark:hover:bg-white/5">
+                <div class="icon-circle !w-9 !h-9"><iconify-icon icon="lucide:sparkles" class="text-[16px]"></iconify-icon></div>
+                <div class="flex-1"><p class="text-[11.5px] font-extrabold">Demo activity</p><p class="text-[9.5px] text-muted">Simulated likes & messages from your matches.</p></div>
+                <button class="switch" :class="{ on: state.settings.demoActivity }" @click="state.settings.demoActivity = !state.settings.demoActivity" aria-label="Demo activity"><span></span></button>
+              </div>
+              <div class="flex items-center gap-3 p-3 rounded-2xl hover:bg-white/50 dark:hover:bg-white/5">
+                <div class="icon-circle !w-9 !h-9"><iconify-icon icon="lucide:bell-ring" class="text-[16px]"></iconify-icon></div>
+                <div class="flex-1"><p class="text-[11.5px] font-extrabold">Browser alerts</p><p class="text-[9.5px] text-muted">{{ browserNotifyState === 'granted' ? 'Enabled — alerts when you are away.' : browserNotifyState === 'denied' ? 'Blocked in browser settings.' : 'Allow alerts when the app is hidden.' }}</p></div>
+                <button v-if="browserNotifyState !== 'granted'" class="btn-ghost !text-[9.5px] !py-1.5 !px-2.5" @click="requestBrowserNotify">Allow</button>
+                <span v-else class="chip static !text-[9px] !py-1"><iconify-icon icon="lucide:check" class="text-emerald-500"></iconify-icon></span>
+              </div>
+
+              <div class="h-px bg-[var(--line)] my-2"></div>
+
+              <button class="w-full flex items-center gap-3 p-3 rounded-2xl hover:bg-white/50 dark:hover:bg-white/5 text-left" @click="openSync(); settingsOpen = false">
+                <div class="icon-circle !w-9 !h-9"><iconify-icon icon="lucide:smartphone" class="text-[16px]"></iconify-icon></div>
+                <div class="flex-1">
+                  <p class="text-[11.5px] font-extrabold">Connected devices & sync</p>
+                  <p class="text-[9.5px] text-muted">{{ syncModeLabel }} · {{ roomLabel }}</p>
+                </div>
+                <iconify-icon icon="lucide:chevron-right" class="text-muted"></iconify-icon>
+              </button>
+              <button class="w-full flex items-center gap-3 p-3 rounded-2xl hover:bg-white/50 dark:hover:bg-white/5 text-left" @click="showSessionInfo">
+                <div class="icon-circle !w-9 !h-9"><iconify-icon icon="lucide:shield-check" class="text-[16px]"></iconify-icon></div>
+                <div class="flex-1">
+                  <p class="text-[11.5px] font-extrabold">Session & privacy</p>
+                  <p class="text-[9.5px] text-muted">Signed in on {{ deviceName }}</p>
+                </div>
+                <iconify-icon icon="lucide:chevron-right" class="text-muted"></iconify-icon>
+              </button>
+
+              <div class="rounded-2xl p-3.5 bg-rose-50/70 dark:bg-rose-500/5 border border-rose-200/50 dark:border-rose-400/10 mt-1">
+                <p class="text-[10px] font-extrabold text-rose flex items-center gap-1.5"><iconify-icon icon="lucide:lock"></iconify-icon> Your data stays yours</p>
+                <p class="text-[9.5px] text-soft mt-1 leading-relaxed">Everything is stored in this browser's local storage. Pair a device or run the local sync server to share your account over your own Wi-Fi.</p>
+              </div>
+            </div>
+
+            <button class="btn-ghost w-full mt-3 !text-[11px]" @click="askSignOut">
+              <iconify-icon icon="lucide:log-out"></iconify-icon> Sign out
+            </button>
+            <button class="w-full mt-2 text-[10px] font-bold text-rose/80 hover:text-rose" @click="askErase">Erase everything on this device</button>
+            <p class="text-center text-[9px] text-muted mt-4">Lover's.app v1.0 · made for connection</p>
+          </div>
+        </div>
+      </transition>
+
+      <!-- ============================================================
+           SYNC SHEET
+           ============================================================ -->
+      <transition name="fade">
+        <div v-if="syncOpen" class="overlay" @click.self="syncOpen = false">
+          <div class="sheet animate-pop">
+            <div class="sheet-grab"></div>
+            <div class="flex items-center justify-between">
+              <div>
+                <h2 class="font-display text-[23px] leading-none">Connected devices</h2>
+                <p class="text-[10px] text-muted mt-1">Your spark travels with you.</p>
+              </div>
+              <button class="icon-btn !w-8 !h-8" @click="syncOpen = false" aria-label="Close">
+                <iconify-icon icon="lucide:x"></iconify-icon>
+              </button>
+            </div>
+
+            <div class="rounded-2xl p-3.5 mt-4 border" :class="syncStatusClass">
+              <div class="flex items-center gap-2.5">
+                <span class="relative flex-none">
+                  <span class="w-2.5 h-2.5 rounded-full block" :class="live.status === 'live' ? 'bg-emerald-500' : live.status === 'connecting' ? 'bg-amber-500' : 'bg-slate-400'"></span>
+                  <span v-if="live.status === 'live'" class="absolute inset-0 rounded-full bg-emerald-400 animate-ping opacity-50"></span>
+                </span>
+                <div class="flex-1 min-w-0">
+                  <p class="text-[11.5px] font-extrabold">{{ syncModeLabel }}</p>
+                  <p class="text-[9.5px] text-soft mt-0.5">{{ syncModeHint }}</p>
+                </div>
+                <button class="btn-ghost !text-[9px] !py-1.5 !px-2.5" @click="reconnectLive" :disabled="!live.available">Reconnect</button>
+              </div>
+            </div>
+
+            <div class="mt-4">
+              <label class="field-label">Your pair code</label>
+              <div class="flex gap-2">
+                <input class="field font-mono !text-[11.5px] !tracking-wider" v-model.trim="roomDraft" maxlength="32" spellcheck="false" />
+                <button class="btn-primary !px-3.5 !py-0 !rounded-xl !text-[10.5px]" @click="saveRoom">Save</button>
+              </div>
+              <div class="flex flex-wrap gap-1.5 mt-2">
+                <button class="btn-ghost !text-[9.5px] !py-1.5" @click="copyRoom"><iconify-icon icon="lucide:copy"></iconify-icon> Copy code</button>
+                <button class="btn-ghost !text-[9.5px] !py-1.5" @click="copyPairLink"><iconify-icon icon="lucide:link"></iconify-icon> Copy pair link</button>
+                <button class="btn-ghost !text-[9.5px] !py-1.5" @click="newRoom"><iconify-icon icon="lucide:refresh-cw"></iconify-icon> New code</button>
+              </div>
+            </div>
+
+            <div class="flex gap-3.5 mt-4 items-start">
+              <div v-show="qrReady" class="rounded-2xl p-2 bg-white shadow-sm border border-black/5 flex-none">
+                <div ref="qrBox" id="qr-box" class="w-[104px] h-[104px] overflow-hidden"></div>
+              </div>
+              <div class="flex-1 min-w-0">
+                <p class="text-[10px] font-extrabold uppercase tracking-wider text-muted">Pair in 20 seconds</p>
+                <ol class="text-[10px] text-soft mt-1.5 space-y-1.5 leading-relaxed list-none">
+                  <li><b class="text-ink">1.</b> Run <code class="text-[9px] px-1 py-0.5 rounded bg-black/5 dark:bg-white/10">node server.js</code> on a computer on your Wi-Fi.</li>
+                  <li><b class="text-ink">2.</b> Scan this QR on your other device.</li>
+                  <li><b class="text-ink">3.</b> Tap “Use this profile”. That's it — everything stays in sync.</li>
+                </ol>
+              </div>
+            </div>
+
+            <div class="mt-3">
+              <label class="field-label">Sync server <span class="normal-case tracking-normal font-semibold">(optional)</span></label>
+              <div class="flex gap-2">
+                <input class="field !text-[10.5px]" v-model.trim="serverDraft" placeholder="http://192.168.1.10:8080" spellcheck="false" />
+                <button class="btn-ghost !px-3 !text-[10px]" @click="connectServer">Connect</button>
+              </div>
+              <p class="text-[8.5px] text-muted mt-1.5">Leave blank when the app is already served by the sync server.</p>
+            </div>
+
+            <div class="mt-4">
+              <p class="field-label">Online devices</p>
+              <div class="space-y-1.5">
+                <div v-for="d in connectedDevices" :key="d.id" class="flex items-center gap-2.5 p-2 rounded-xl bg-white/45 dark:bg-white/5">
+                  <div class="w-8 h-8 rounded-lg grid place-items-center bg-emerald-50 dark:bg-emerald-500/10 text-emerald-500">
+                    <iconify-icon :icon="d.id === deviceId ? 'lucide:smartphone' : 'lucide:monitor'" class="text-[15px]"></iconify-icon>
+                  </div>
+                  <div class="flex-1 min-w-0">
+                    <p class="text-[10.5px] font-bold truncate">{{ d.name }} <span v-if="d.id === deviceId" class="text-muted font-medium">· this device</span></p>
+                    <p class="text-[8.5px] text-muted">Seen {{ timeAgo(d.at) }}</p>
+                  </div>
+                  <span class="status-dot online"></span>
+                </div>
+                <p v-if="!connectedDevices.length" class="text-[9.5px] text-muted">Just this device right now.</p>
+              </div>
+            </div>
+
+            <div class="mt-4 rounded-2xl p-3 bg-amber-50/70 dark:bg-amber-500/5 border border-amber-200/60 dark:border-amber-400/10">
+              <p class="text-[9.5px] text-amber-900 dark:text-amber-200 leading-relaxed">
+                <b>Demo privacy note:</b> the sync server is meant for your trusted local network. Anyone with your pair code and server access can see this demo account. Don't use real secrets.
+              </p>
+            </div>
+
+            <div class="mt-4 grid grid-cols-2 gap-2">
+              <button class="btn-ghost !text-[10px] !py-2.5" @click="openBackup">
+                <iconify-icon icon="lucide:download"></iconify-icon> Backup code
+              </button>
+              <button class="btn-ghost !text-[10px] !py-2.5" @click="openRestore">
+                <iconify-icon icon="lucide:upload"></iconify-icon> Restore
+              </button>
+            </div>
+
+            <div v-if="backupOpen" class="mt-3 animate-pop">
+              <label class="field-label">Backup code <span class="normal-case font-semibold tracking-normal">(keep it private)</span></label>
+              <textarea class="field font-mono !text-[8.5px] leading-tight" rows="3" readonly :value="backupCode" @focus="$event.target.select()"></textarea>
+              <button class="btn-primary w-full mt-2 !py-2.5 !text-[10.5px]" @click="copyBackup"><iconify-icon icon="lucide:copy"></iconify-icon> Copy backup code</button>
+            </div>
+
+            <div v-if="restoreOpen" class="mt-3 animate-pop">
+              <label class="field-label">Paste a backup code</label>
+              <textarea class="field font-mono !text-[8.5px] leading-tight" rows="3" v-model.trim="restoreCode" placeholder="eyJ2ZXJzaW9uIjoz…"></textarea>
+              <button class="btn-primary w-full mt-2 !py-2.5 !text-[10.5px]" :disabled="!restoreCode" @click="restoreBackup"><iconify-icon icon="lucide:upload"></iconify-icon> Restore this device</button>
+            </div>
+
+            <div class="mt-4 pt-3 border-t hairline flex items-center justify-between text-[9px] text-muted">
+              <span>Session {{ sessionShort }}</span>
+              <span>{{ deviceName }}</span>
+            </div>
+          </div>
+        </div>
+      </transition>
+
+      <!-- ============================================================
+           USER PROFILE SHEET
+           ============================================================ -->
+      <transition name="fade">
+        <div v-if="userSheetUser" class="overlay" @click.self="userSheetId = null">
+          <div class="sheet !p-0 animate-pop overflow-hidden">
+            <div class="profile-cover !h-[210px]">
+              <div class="cover-art vibe-art" :style="{ background: slideBg(userSheetUser, 0) }">
+                <span class="orb o1"></span><span class="orb o2"></span>
+                <img v-if="userSheetUser.photo" :src="userSheetUser.photo" alt="" class="absolute inset-0 w-full h-full object-cover" />
+                <div v-else class="art-emoji !text-[110px]">{{ userSheetUser.emoji }}</div>
+                <div class="art-grain"></div>
+              </div>
+              <button class="icon-btn !bg-black/25 !text-white absolute top-3 right-3 z-[3] backdrop-blur" @click="userSheetId = null" aria-label="Close">
+                <iconify-icon icon="lucide:x"></iconify-icon>
+              </button>
+            </div>
+            <div class="px-5 -mt-10 relative z-[2] pb-6">
+              <div class="story-ring">
+                <div class="avatar w-[78px] h-[78px] text-2xl" :style="avatarBg(userSheetUser)">
+                  <img v-if="userSheetUser.photo" :src="userSheetUser.photo" alt="" /><span v-else>{{ userSheetUser.emoji }}</span>
+                </div>
+              </div>
+              <div class="flex items-center gap-1.5 mt-2">
+                <h2 class="font-display text-[25px] leading-none">{{ userSheetUser.name }}, {{ userSheetUser.age }}</h2>
+                <span v-if="userSheetUser.verified" class="badge-verified"><iconify-icon icon="lucide:check"></iconify-icon></span>
+                <span v-if="userSheetUser.online" class="status-dot online ml-0.5"></span>
+              </div>
+              <p class="text-[10.5px] text-muted mt-1">{{ userSheetUser.role }} · {{ userSheetUser.city }} · {{ userSheetUser.distance }} km away</p>
+              <div class="flex flex-wrap gap-1.5 mt-2">
+                <span class="chip static !text-[9.5px]"><iconify-icon icon="lucide:sparkles" class="text-rose"></iconify-icon>{{ matchScore(userSheetUser) }}% match</span>
+                <span v-if="userSheetUser.likesYou" class="chip static !text-[9.5px] !text-rose"><iconify-icon icon="lucide:heart" class="fill-current"></iconify-icon>Likes you</span>
+                <span v-if="isMatched(userSheetUser)" class="chip static !text-[9.5px]"><iconify-icon icon="lucide:check" class="text-emerald-500"></iconify-icon>Matched</span>
+              </div>
+              <p class="text-[12px] text-soft mt-3 leading-relaxed">{{ userSheetUser.bio }}</p>
+
+              <div class="flex flex-wrap gap-1.5 mt-3">
+                <span v-for="t in userSheetUser.interests" :key="t" class="chip static !text-[10px]">{{ interestEmoji(t) }} {{ t }}</span>
+              </div>
+
+              <div v-if="sharedInterests(userSheetUser).length" class="mt-3 rounded-2xl p-3 bg-rose-50/70 dark:bg-rose-500/5 border border-rose-200/40 dark:border-rose-400/10">
+                <p class="text-[9px] font-extrabold uppercase tracking-wider text-rose">You both love</p>
+                <p class="text-[11px] font-bold mt-0.5">{{ sharedInterests(userSheetUser).join(' · ') }}</p>
+              </div>
+
+              <div v-for="(p, i) in (userSheetUser.prompts || [])" :key="i" class="card p-3.5 mt-2.5">
+                <p class="text-[9px] font-extrabold uppercase tracking-wider text-muted">{{ p.q }}</p>
+                <p class="font-display text-[17px] leading-snug mt-1">“{{ p.a }}”</p>
+              </div>
+
+              <div class="flex gap-2 mt-4">
+                <template v-if="isMatched(userSheetUser)">
+                  <button class="btn-primary flex-1" @click="messageUser(userSheetUser)">
+                    <iconify-icon icon="lucide:message-circle"></iconify-icon> Message
+                  </button>
+                </template>
+                <template v-else>
+                  <button v-if="!userSheetUser.likesYou" class="btn-ghost flex-1" @click="passUser(userSheetUser)">
+                    <iconify-icon icon="lucide:x"></iconify-icon> Pass
+                  </button>
+                  <button class="btn-primary flex-1" @click="likeUser(userSheetUser)">
+                    <iconify-icon icon="lucide:heart" class="fill-current"></iconify-icon>
+                    {{ userSheetUser.likesYou ? 'Like back' : 'Like' }}
+                  </button>
+                </template>
+                <button class="icon-circle" @click="userSheetId = null" aria-label="Close">
+                  <iconify-icon icon="lucide:x"></iconify-icon>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </transition>
+
+      <!-- ============================================================
+           POST DETAIL
+           ============================================================ -->
+      <transition name="fade">
+        <div v-if="detailPost" class="overlay !items-stretch !p-0 sm:!items-center" @click.self="detailPostId = null">
+          <div class="w-full h-full sm:h-[85dvh] sm:max-h-[780px] sm:max-w-[470px] bg-[var(--surface-solid)] sm:rounded-[30px] flex flex-col overflow-hidden animate-pop">
+            <div class="flex items-center gap-2.5 px-4 py-3 border-b hairline flex-none">
+              <button class="icon-btn !w-8 !h-8" @click="detailPostId = null" aria-label="Close">
+                <iconify-icon icon="lucide:arrow-left"></iconify-icon>
+              </button>
+              <p class="text-[12px] font-extrabold">Moment</p>
+              <button class="icon-btn !w-8 !h-8 ml-auto" @click="menuPost = detailPost" aria-label="Options">
+                <iconify-icon icon="lucide:more-horizontal"></iconify-icon>
+              </button>
+            </div>
+            <div class="flex-1 overflow-y-auto no-scrollbar">
+              <div class="flex items-center gap-2.5 px-3.5 py-2.5">
+                <div class="avatar w-9 h-9 text-base" :style="avatarBg(postAuthor(detailPost))">
+                  <img v-if="postAuthor(detailPost).photo" :src="postAuthor(detailPost).photo" alt="" /><span v-else>{{ postAuthor(detailPost).emoji }}</span>
+                </div>
+                <div class="flex-1 min-w-0">
+                  <div class="flex items-center gap-1">
+                    <p class="text-[12px] font-extrabold truncate">{{ postAuthor(detailPost).name }}</p>
+                    <span v-if="postAuthor(detailPost).verified" class="badge-verified"><iconify-icon icon="lucide:check"></iconify-icon></span>
+                  </div>
+                  <p class="text-[9px] text-muted"><template v-if="detailPost.location">{{ detailPost.location }} · </template>{{ timeAgo(detailPost.ts) }}</p>
+                </div>
+              </div>
+              <div class="post-media" @pointerup="onMediaTap($event, detailPost)">
+                <img v-if="detailPost.media.type === 'image'" :src="detailPost.media.image" alt="" />
+                <div v-else class="vibe-art" :style="{ background: detailPost.media.bg }">
+                  <span class="orb o1"></span><span class="orb o2"></span><div class="art-emoji">{{ detailPost.media.emoji }}</div><div class="art-grain"></div>
+                </div>
+                <span v-for="b in burstsFor(detailPost.id)" :key="b.id" class="heart-burst" :style="{ left: b.x + 'px', top: b.y + 'px' }">♥</span>
+              </div>
+              <div class="flex items-center gap-0.5 px-2.5 pt-2">
+                <button class="icon-btn !w-9 !h-9" :class="{ 'text-rose': isPostLiked(detailPost) }" @click="toggleLike(detailPost)">
+                  <iconify-icon icon="lucide:heart" :class="{ 'fill-current': isPostLiked(detailPost) }"></iconify-icon>
+                </button>
+                <button class="icon-btn !w-9 !h-9" @click="openUserSheet(postAuthor(detailPost))"><iconify-icon icon="lucide:user"></iconify-icon></button>
+                <button class="icon-btn !w-9 !h-9" @click="sharePost(detailPost)"><iconify-icon icon="lucide:send"></iconify-icon></button>
+                <button class="icon-btn !w-9 !h-9 ml-auto" :class="{ 'text-rose': isPostSaved(detailPost) }" @click="toggleSave(detailPost)">
+                  <iconify-icon icon="lucide:bookmark" :class="{ 'fill-current': isPostSaved(detailPost) }"></iconify-icon>
+                </button>
+              </div>
+              <div class="px-4 pt-1 pb-4">
+                <p class="text-[11.5px] font-extrabold">{{ fmtCount(detailPost.likes.length) }} likes</p>
+                <p class="text-[12px] mt-1 leading-relaxed text-soft"><b class="text-ink">{{ postAuthor(detailPost).name }}</b> {{ detailPost.caption }}</p>
+                <div class="flex flex-wrap gap-x-2.5 gap-y-1 mt-1.5">
+                  <button v-for="t in detailPost.tags" :key="t" class="text-[10.5px] font-bold text-rose" @click="setTagFilter(t); detailPostId = null">#{{ t }}</button>
+                </div>
+                <p class="text-[8.5px] uppercase tracking-wider font-bold text-muted mt-2">{{ timeAgo(detailPost.ts) }}</p>
+                <div class="h-px bg-[var(--line)] my-3"></div>
+                <p class="section-title mb-2">Comments · {{ detailPost.comments.length }}</p>
+                <div class="space-y-2.5">
+                  <div v-for="c in detailPost.comments" :key="c.id" class="flex items-start gap-2">
+                    <div class="avatar w-7 h-7 text-[11px] flex-none" :style="avatarBg(userById(c.authorId) || me)">
+                      <img v-if="userById(c.authorId) && userById(c.authorId).photo" :src="userById(c.authorId).photo" alt="" />
+                      <span v-else>{{ (userById(c.authorId) || me).emoji }}</span>
+                    </div>
+                    <div class="flex-1">
+                      <p class="text-[11px] leading-snug"><b class="font-extrabold">{{ commentAuthorName(c) }}</b> <span class="text-soft">{{ c.text }}</span></p>
+                      <p class="text-[8px] text-muted mt-0.5">{{ timeAgo(c.ts) }}</p>
+                    </div>
+                  </div>
+                  <p v-if="!detailPost.comments.length" class="text-[10px] text-muted">No comments yet. Start something sweet.</p>
+                </div>
+              </div>
+            </div>
+            <div class="flex items-center gap-2 px-3.5 py-3 border-t hairline flex-none">
+              <div class="avatar w-7 h-7 text-[11px]" :style="{ background: paletteGradient(me.palette) }">
+                <img v-if="me.photo" :src="me.photo" alt="" /><span v-else>{{ me.emoji }}</span>
+              </div>
+              <input class="comment-input" v-model="commentDrafts[detailPost.id]" placeholder="Say something nice…" @keyup.enter="addComment(detailPost)" />
+              <button v-if="commentDrafts[detailPost.id] && commentDrafts[detailPost.id].trim()" class="text-[10.5px] font-extrabold text-rose" @click="addComment(detailPost)">Post</button>
+            </div>
+          </div>
+        </div>
+      </transition>
+
+      <!-- ============================================================
+           POST MENU
+           ============================================================ -->
+      <transition name="fade">
+        <div v-if="menuPost" class="overlay" @click.self="menuPost = null">
+          <div class="sheet animate-pop !p-2.5">
+            <button class="w-full flex items-center gap-3 p-3 rounded-xl hover:bg-white/60 dark:hover:bg-white/5" @click="toggleSave(menuPost); menuPost = null">
+              <iconify-icon icon="lucide:bookmark"></iconify-icon><span class="text-[11.5px] font-bold">{{ isPostSaved(menuPost) ? 'Remove from saved' : 'Save moment' }}</span>
+            </button>
+            <button class="w-full flex items-center gap-3 p-3 rounded-xl hover:bg-white/60 dark:hover:bg-white/5" @click="sharePost(menuPost); menuPost = null">
+              <iconify-icon icon="lucide:link"></iconify-icon><span class="text-[11.5px] font-bold">Copy link</span>
+            </button>
+            <button class="w-full flex items-center gap-3 p-3 rounded-xl hover:bg-white/60 dark:hover:bg-white/5" @click="reportPost(menuPost)">
+              <iconify-icon icon="lucide:flag"></iconify-icon><span class="text-[11.5px] font-bold">Report post</span>
+            </button>
+            <button class="w-full flex items-center gap-3 p-3 rounded-xl hover:bg-white/60 dark:hover:bg-white/5" @click="unfollowPost(menuPost)">
+              <iconify-icon icon="lucide:user-minus"></iconify-icon><span class="text-[11.5px] font-bold">Unfollow {{ postAuthor(menuPost).name }}</span>
+            </button>
+            <button class="w-full text-center p-3 text-[11px] font-bold text-muted" @click="menuPost = null">Cancel</button>
+          </div>
+        </div>
+      </transition>
+
+      <!-- ============================================================
+           LOVER'S GOLD
+           ============================================================ -->
+      <transition name="fade">
+        <div v-if="goldOpen" class="overlay center" @click.self="goldOpen = false">
+          <div class="dialog !max-w-[360px] !p-0 overflow-hidden text-left">
+            <div class="relative p-6 text-white overflow-hidden" style="background: radial-gradient(circle at 80% 0%, #fbbf24 0%, #f59e0b 32%, #f43f5e 100%)">
+              <span class="absolute -top-8 -right-8 w-32 h-32 rounded-full bg-white/20 blur-xl"></span>
+              <iconify-icon icon="lucide:crown" class="text-[30px]"></iconify-icon>
+              <h2 class="font-display text-[28px] leading-tight mt-2">Lover's Gold</h2>
+              <p class="text-[11px] text-white/85 mt-1">See who's already crushing on you.</p>
+            </div>
+            <div class="p-5">
+              <div class="space-y-2.5">
+                <div class="flex items-center gap-2.5"><iconify-icon icon="lucide:eye" class="text-amber-500"></iconify-icon><p class="text-[11px] font-bold">See every like — no blur, no guessing.</p></div>
+                <div class="flex items-center gap-2.5"><iconify-icon icon="lucide:zap" class="text-amber-500"></iconify-icon><p class="text-[11px] font-bold">5 super likes every week.</p></div>
+                <div class="flex items-center gap-2.5"><iconify-icon icon="lucide:undo-2" class="text-amber-500"></iconify-icon><p class="text-[11px] font-bold">Unlimited rewinds.</p></div>
+                <div class="flex items-center gap-2.5"><iconify-icon icon="lucide:sparkles" class="text-amber-500"></iconify-icon><p class="text-[11px] font-bold">Priority in the deck.</p></div>
+              </div>
+              <p class="text-center text-[9px] text-muted mt-3">Free during the Lover's.app beta.</p>
+              <button class="btn-primary w-full mt-3" @click="unlockGold" :disabled="state.settings.gold">
+                <iconify-icon icon="lucide:crown"></iconify-icon>
+                {{ state.settings.gold ? 'Gold is active ✨' : 'Unlock Gold — free' }}
+              </button>
+              <button class="w-full text-center text-[10px] text-muted font-bold mt-2" @click="goldOpen = false">Maybe later</button>
+            </div>
+          </div>
+        </div>
+      </transition>
+
+      <!-- ============================================================
+           MATCH CELEBRATION
+           ============================================================ -->
+      <transition name="fade">
+        <div v-if="matchUser" class="match-celebrate">
+          <span v-for="h in matchConfetti" :key="h.id" class="confetti-heart" :style="h.style">{{ h.emoji }}</span>
+          <div class="relative z-10 text-center text-white max-w-[330px]">
+            <div class="match-pair">
+              <div class="avatar w-[92px] h-[92px] text-4xl" :style="{ background: paletteGradient(me.palette) }">
+                <img v-if="me.photo" :src="me.photo" alt="" /><span v-else>{{ me.emoji }}</span>
+              </div>
+              <div class="heart-connector"><iconify-icon icon="lucide:heart" class="fill-current"></iconify-icon></div>
+              <div class="avatar w-[92px] h-[92px] text-4xl" :style="avatarBg(matchUser)">
+                <img v-if="matchUser.photo" :src="matchUser.photo" alt="" /><span v-else>{{ matchUser.emoji }}</span>
+              </div>
+            </div>
+            <p class="text-[10px] font-extrabold uppercase tracking-[0.25em] text-white/70 mt-6">It's a match</p>
+            <h2 class="font-display text-[36px] leading-tight mt-1">You &amp; {{ matchUser.name }}</h2>
+            <p class="text-[11.5px] text-white/80 mt-2 leading-relaxed">
+              {{ matchUser.name }} likes you back. {{ matchScore(matchUser) }}% match — this one feels promising.
+            </p>
+            <div class="flex flex-col gap-2 mt-6">
+              <button class="btn-primary w-full" @click="sayHi">
+                <iconify-icon icon="lucide:message-circle"></iconify-icon> Say hi to {{ matchUser.name }}
+              </button>
+              <button class="btn-ghost w-full !bg-white/15 !border-white/25 !text-white" @click="closeMatch">
+                Keep swiping
+              </button>
+            </div>
+          </div>
+          <button class="absolute top-4 right-4 w-9 h-9 rounded-full bg-white/15 border border-white/25 grid place-items-center text-white" @click="closeMatch" aria-label="Close">
+            <iconify-icon icon="lucide:x"></iconify-icon>
+          </button>
+        </div>
+      </transition>
+
+      <!-- ============================================================
+           LIGHTBOX
+           ============================================================ -->
+      <transition name="fade">
+        <div v-if="lightboxSrc" class="absolute inset-0 z-[95] bg-black/95 flex items-center justify-center p-4" @click.self="lightboxSrc = null">
+          <button class="absolute top-4 right-4 w-9 h-9 rounded-full bg-white/15 text-white grid place-items-center" @click="lightboxSrc = null" aria-label="Close">
+            <iconify-icon icon="lucide:x"></iconify-icon>
+          </button>
+          <img :src="lightboxSrc" alt="" class="max-h-full max-w-full rounded-2xl object-contain" />
+        </div>
+      </transition>
+
+      <!-- ============================================================
+           CONFIRM DIALOG
+           ============================================================ -->
+      <transition name="fade">
+        <div v-if="dialog" class="overlay center !z-[110]" @click.self="closeDialog">
+          <div class="dialog animate-pop">
+            <div class="w-12 h-12 rounded-full mx-auto grid place-items-center" :class="dialog.danger ? 'bg-rose-100 text-rose dark:bg-rose-500/15' : 'bg-rose-soft text-rose'">
+              <iconify-icon :icon="dialog.icon || 'lucide:help-circle'" class="text-[23px]"></iconify-icon>
+            </div>
+            <h3 class="font-display text-[21px] mt-3">{{ dialog.title }}</h3>
+            <p class="text-[11px] text-soft mt-1.5 leading-relaxed">{{ dialog.text }}</p>
+            <div class="flex gap-2 mt-4">
+              <button class="btn-ghost flex-1 !py-2.5 !text-[11px]" @click="closeDialog">{{ dialog.cancelText || 'Cancel' }}</button>
+              <button class="flex-1 !py-2.5 !text-[11px] rounded-full font-extrabold text-white"
+                :class="dialog.danger ? 'bg-rose-500' : 'rose-grad'" @click="runDialog">{{ dialog.confirmText || 'Confirm' }}</button>
+            </div>
+          </div>
+        </div>
+      </transition>
+    </div>
+
+    <!-- ============================================================
+         TOAST NOTIFICATIONS
+         ============================================================ -->
+    <div class="toast-stack">
+      <transition-group name="toast">
+        <div v-for="t in toasts" :key="t.id" class="toast">
+          <div class="toast-icon" :class="t.type">
+            <iconify-icon :icon="toastIcon(t.type)"></iconify-icon>
+          </div>
+          <div class="flex-1 min-w-0">
+            <p class="text-[11px] font-extrabold leading-tight truncate">{{ t.title }}</p>
+            <p class="text-[10px] text-muted leading-snug truncate mt-0.5">{{ t.text }}</p>
+          </div>
+          <button v-if="t.action" class="text-[9.5px] font-extrabold text-rose flex-none px-1" @click="runToastAction(t)">{{ t.actionLabel || 'Open' }}</button>
+        </div>
+      </transition-group>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
