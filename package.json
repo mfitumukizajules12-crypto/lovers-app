@@ -1,0 +1,14 @@
+{
+  "name": "lovers-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Lover's.app - intuitive social dating app with real-time device sync.",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js",
+    "check": "node --check server.js && node --check app.js"
+  }
+}
