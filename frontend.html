@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lover's.app — Frontend Prototype</title>
+  <script src="https://tailwindcss.com"></script>
+  <link href="https://googleapis.com" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      background: linear-gradient(135deg, #fff1f2 0%, #ffe4e6 50%, #fdf2f8 100%);
+    }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    @keyframes pop {
+      0% { transform: scale(0.95); opacity: 0.7; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+    .animate-pop { animation: pop 0.25s ease-out; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col items-center justify-center p-4 text-slate-800">
+
+  <!-- Mode Switcher Header -->
+  <div class="mb-4 flex items-center gap-2 bg-white/80 backdrop-blur-md p-1.5 rounded-full shadow-sm border border-rose-100">
+    <button id="btn-singles" onclick="setMode('singles')" class="px-4 py-1.5 rounded-full text-xs font-bold transition bg-rose-500 text-white shadow">
+      Singles (Dating)
+    </button>
+    <button id="btn-couples" onclick="setMode('couples')" class="px-4 py-1.5 rounded-full text-xs font-bold transition text-slate-600 hover:text-rose-500">
+      Couples (Relationship)
+    </button>
+  </div>
+
+  <!-- Mobile Phone Frame -->
+  <div class="w-full max-w-[380px] h-[740px] bg-white rounded-[42px] shadow-2xl border-[8px] border-slate-900 overflow-hidden flex flex-col relative">
+    
+    <!-- Top App Bar -->
+    <header class="px-6 pt-5 pb-3 flex items-center justify-between border-b border-rose-50 bg-white z-10">
+      <div class="flex items-center gap-2">
+        <div class="w-8 h-8 rounded-xl bg-gradient-to-tr from-rose-500 to-pink-500 flex items-center justify-center text-white font-extrabold shadow-sm">
+          ♥
+        </div>
+        <span class="font-extrabold text-lg tracking-tight text-slate-900">Lover's<span class="text-rose-500">.app</span></span>
+      </div>
+      <span id="mode-badge" class="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-rose-50 text-rose-600">
+        Discover
+      </span>
+    </header>
+
+    <!-- Dynamic Screen Container -->
+    <main id="app-screen" class="flex-1 overflow-y-auto no-scrollbar p-5 bg-slate-50/50">
+      <!-- Content injected via JavaScript -->
+    </main>
+
+    <!-- Bottom Navigation -->
+    <nav class="bg-white border-t border-slate-100 px-6 py-3 flex justify-between items-center">
+      <button onclick="setTab('home')" id="nav-home" class="flex flex-col items-center gap-1 text-rose-500 font-bold text-[11px]">
+        <span class="text-lg">🔥</span>
+        <span id="nav-home-label">Discover</span>
+      </button>
+      <button onclick="setTab('dates')" id="nav-dates" class="flex flex-col items-center gap-1 text-slate-400 hover:text-rose-500 font-semibold text-[11px]">
+        <span class="text-lg">✨</span>
+        <span id="nav-dates-label">Matches</span>
+      </button>
+      <button onclick="setTab('chat')" id="nav-chat" class="flex flex-col items-center gap-1 text-slate-400 hover:text-rose-500 font-semibold text-[11px] relative">
+        <span class="text-lg">💬</span>
+        <span>Chat</span>
+        <span class="w-2 h-2 rounded-full bg-rose-500 absolute top-0 right-1"></span>
+      </button>
+      <button onclick="setTab('profile')" id="nav-profile" class="flex flex-col items-center gap-1 text-slate-400 hover:text-rose-500 font-semibold text-[11px]">
+        <span class="text-lg">👤</span>
+        <span>Profile</span>
+      </button>
+    </nav>
+  </div>
+
+  <script>
+    let currentMode = 'singles';
+    let currentTab = 'home';
+    let profileIndex = 0;
+
+    const profiles = [
+      {
+        name: "Aline, 24",
+        role: "UX Designer • Kigali",
+        match: "96% Match",
+        bio: "Coffee enthusiast, sunset hikes around Mount Kigali, and deep conversations.",
+        tags: ["Travel", "Art", "Coffee", "Music"],
+        color: "from-rose-400 to-orange-300"
+      },
+      {
+        name: "Kevin, 27",
+        role: "Software Engineer • Kigali",
+        match: "92% Match",
+        bio: "Building cool apps by day, trying new restaurants by night. Looking for something real.",
+        tags: ["Tech", "Foodie", "Fitness", "Movies"],
+        color: "from-pink-500 to-purple-500"
+      },
+      {
+        name: "Clarisse, 25",
+        role: "Architect • Huye",
+        match: "94% Match",
+        bio: "Design lover, weekend bookworm, and amateur chef looking for my favorite person.",
+        tags: ["Design", "Books", "Cooking", "Nature"],
+        color: "from-fuchsia-500 to-rose-400"
+      }
+    ];
+
+    const messages = [
+      { sender: "them", text: "Hey! Saw we both love coffee and weekend hikes 😊", time: "10:14 AM" },
+      { sender: "me", text: "Hi! Yes, nothing beats a good morning trail and espresso.", time: "10:16 AM" },
+      { sender: "them", text: "Want to grab coffee this Friday afternoon?", time: "10:18 AM" }
+    ];
+
+    function setMode(mode) {
+      currentMode = mode;
+      document.getElementById('btn-singles').className = mode === 'singles'
+        ? "px-4 py-1.5 rounded-full text-xs font-bold transition bg-rose-500 text-white shadow"
+        : "px-4 py-1.5 rounded-full text-xs font-bold transition text-slate-600 hover:text-rose-500";
+      document.getElementById('btn-couples').className = mode === 'couples'
+        ? "px-4 py-1.5 rounded-full text-xs font-bold transition bg-rose-500 text-white shadow"
+        : "px-4 py-1.5 rounded-full text-xs font-bold transition text-slate-600 hover:text-rose-500";
+
+      document.getElementById('nav-home-label').innerText = mode === 'singles' ? 'Discover' : 'Our Space';
+      document.getElementById('nav-dates-label').innerText = mode === 'singles' ? 'Matches' : 'Date Ideas';
+      render();
+    }
+
+    function setTab(tab) {
+      currentTab = tab;
+      ['home', 'dates', 'chat', 'profile'].forEach(t => {
+        const el = document.getElementById('nav-' + t);
+        el.className = t === tab
+          ? "flex flex-col items-center gap-1 text-rose-500 font-bold text-[11px] relative"
+          : "flex flex-col items-center gap-1 text-slate-400 hover:text-rose-500 font-semibold text-[11px] relative";
+      });
+      render();
+    }
+
+    function nextProfile(liked) {
+      profileIndex = (profileIndex + 1) % profiles.length;
+      render();
+    }
+
+    function sendMessage() {
+      const input = document.getElementById('chat-input');
+      if (!input.value.trim()) return;
+      messages.push({ sender: "me", text: input.value.trim(), time: "Just now" });
+      input.value = "";
+      render();
+    }
+
+    function render() {
+      const screen = document.getElementById('app-screen');
+      const badge = document.getElementById('mode-badge');
+
+      if (currentTab === 'home') {
+        if (currentMode === 'singles') {
+          badge.innerText = "Singles Mode";
+          const p = profiles[profileIndex];
+          screen.innerHTML = `
+            <div class="animate-pop h-full flex flex-col justify-between">
+              <div class="rounded-3xl overflow-hidden shadow-lg bg-white border border-slate-100 flex-1 flex flex-col">
+                <div class="h-64 bg-gradient-to-br ${p.color} p-5 flex flex-col justify-between text-white relative">
+                  <div class="flex justify-between items-center">
+                    <span class="bg-black/25 backdrop-blur-md text-xs font-bold px-3 py-1 rounded-full">✓ Verified</span>
+                    <span class="bg-white text-rose-600 text-xs font-extrabold px-3 py-1 rounded-full shadow">${p.match}</span>
+                  </div>
+                  <div>
+                    <h2 class="text-2xl font-extrabold">${p.name}</h2>
+                    <p class="text-xs text-white/90 font-medium">${p.role}</p>
+                  </div>
+                </div>
+                <div class="p-5 flex-1 flex flex-col justify-between">
+                  <p class="text-sm text-slate-600 leading-relaxed">${p.bio}</p>
+                  <div class="flex flex-wrap gap-1.5 mt-3">
+                    ${p.tags.map(t => `<span class="text-xs font-semibold px-2.5 py-1 rounded-full bg-rose-50 text-rose-600">${t}</span>`).join('')}
+                  </div>
+                </div>
+              </div>
+              <div class="flex justify-center items-center gap-6 pt-4 pb-1">
+                <button onclick="nextProfile(false)" class="w-14 h-14 rounded-full bg-white shadow-md border border-slate-100 text-slate-400 hover:text-slate-600 text-xl font-bold transition active:scale-90">✕</button>
+                <button onclick="nextProfile(true)" class="w-16 h-16 rounded-full bg-gradient-to-tr from-rose-500 to-pink-500 shadow-lg shadow-rose-200 text-white text-2xl font-bold transition active:scale-90">♥</button>
+              </div>
+            </div>
+          `;
+        } else {
+          badge.innerText = "Couples Space";
+          screen.innerHTML = `
+            <div class="animate-pop space-y-4">
+              <div class="bg-gradient-to-r from-rose-500 to-pink-500 rounded-3xl p-5 text-white shadow-lg">
+                <p class="text-xs uppercase tracking-wider font-bold opacity-80">Together For</p>
+                <h2 class="text-3xl font-extrabold mt-1">1 Year, 4 Months</h2>
+                <p class="text-xs mt-2 bg-white/20 inline-block px-3 py-1 rounded-full">🎉 Next Anniversary in 24 days</p>
+              </div>
+
+              <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-100">
+                <h3 class="font-bold text-sm text-slate-800 mb-2">Daily Mood Check-in</h3>
+                <div class="flex justify-between text-2xl bg-slate-50 p-3 rounded-xl">
