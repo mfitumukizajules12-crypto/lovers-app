@@ -27,11 +27,11 @@
     Wine: '🍷', Tech: '💻', Gaming: '🎮', Yoga: '🧘', Pets: '🐾'
   };
   const PALETTES = [
-    ['#fb7185', '#f472b6', '#fda4af'],
-    ['#fb923c', '#f43f5e', '#fde047'],
-    ['#a78bfa', '#ec4899', '#f0abfc'],
+    ['#2dd4bf', '#22d3ee', '#99f6e4'],
+    ['#fbbf24', '#14b8a6', '#a7f3d0'],
+    ['#818cf8', '#06b6d4', '#c7d2fe'],
     ['#2dd4bf', '#38bdf8', '#a7f3d0'],
-    ['#fbbf24', '#fb7185', '#fde68a'],
+    ['#f59e0b', '#2dd4bf', '#fde68a'],
     ['#6366f1', '#8b5cf6', '#c4b5fd'],
     ['#0ea5e9', '#6366f1', '#bae6fd'],
     ['#10b981', '#84cc16', '#fde68a']
@@ -262,7 +262,7 @@
     return [
       {
         id: 'u1', name: 'Aline', age: 24, city: 'Kigali, Rwanda', role: 'UX Designer',
-        verified: true, online: true, lastSeen: T - 2 * MIN, distance: 2, likesYou: true,
+        verified: true, online: true, lastSeen: T - 2 * MIN, distance: 2, likesYou: false,
         palette: 0, emoji: '🌻',
         bio: 'Designing calm interfaces by day, chasing golden-hour rooftops by night. Will trade playlists for pastries.',
         interests: ['Design', 'Coffee', 'Travel', 'Art', 'Books'],
@@ -284,7 +284,7 @@
       },
       {
         id: 'u3', name: 'Clarisse', age: 25, city: 'Huye, Rwanda', role: 'Architect',
-        verified: true, online: false, lastSeen: T - 3 * HOUR, distance: 18, likesYou: true,
+        verified: true, online: false, lastSeen: T - 3 * HOUR, distance: 18, likesYou: false,
         palette: 4, emoji: '🌿',
         bio: 'Design lover, weekend bookworm, amateur chef. I will absolutely point out beautiful doorways on our walk.',
         interests: ['Design', 'Books', 'Cooking', 'Nature', 'Yoga', 'Art'],
@@ -315,7 +315,7 @@
       },
       {
         id: 'u6', name: 'Leila', age: 23, city: 'Lagos, Nigeria', role: 'Music producer',
-        verified: false, online: true, lastSeen: T - 2 * MIN, distance: 22, likesYou: true,
+        verified: false, online: true, lastSeen: T - 2 * MIN, distance: 22, likesYou: false,
         palette: 5, emoji: '🎶',
         bio: 'Making beats at 3am, dancing badly at 3pm. Looking for a duet partner, literally or otherwise.',
         interests: ['Music', 'Fashion', 'Dancing', 'Movies', 'Coffee'],
@@ -588,6 +588,11 @@
       const recoverChallenge = ref(null);
       const verifyForm = reactive({ code: '', busy: false });
       const verifyChallenge = ref(null);
+      const emailForm = reactive({ email: '', name: '', password: '', code: '', mode: 'login' });
+      const emailChallenge = ref(null);
+      const linkForm = reactive({ handle: '' });
+      const oauthStatus = ref({ google: { configured: false }, facebook: { configured: false }, demo: false });
+      const linkedAccounts = computed(() => (state.session && state.session.links) || {});
       const pendingAuthProfile = ref(null);
       const authVerified = ref(true);
       const authExpired = ref(false);
@@ -620,10 +625,19 @@
       const authSheetTitle = computed(() => ({
         login: 'Sign in',
         recover: 'Reset password',
-        verify: 'Verify your phone'
+        verify: 'Verify your phone',
+        email: emailForm.mode === 'signup' ? 'Create an account' : emailForm.mode === 'link' ? 'Link your email' : 'Sign in with email',
+        link: 'Link Instagram'
       }[authSheet.value] || 'Account'));
       const authSheetHint = computed(() => {
         if (authSheet.value === 'login') return 'Use the phone number and password you signed up with.';
+        if (authSheet.value === 'email') {
+          if (emailChallenge.value) return 'Enter the 6-digit code we sent to ' + emailChallenge.value.destination + '.';
+          if (emailForm.mode === 'signup') return 'We will email you a 6-digit code to confirm the address.';
+          if (emailForm.mode === 'link') return 'We will email a code to confirm this address belongs to you.';
+          return 'Email sign-in works on accounts that added an email address.';
+        }
+        if (authSheet.value === 'link') return 'Add the Instagram handle you want shown on your profile.';
         if (authSheet.value === 'recover') {
           return recoverChallenge.value
             ? 'Enter the 6-digit code, then choose a new password.'
@@ -694,7 +708,7 @@
         const dark = !!state.settings.dark;
         document.documentElement.classList.toggle('dark', dark);
         const meta = document.querySelector('meta[name="theme-color"]');
-        if (meta) meta.setAttribute('content', dark ? '#0b0611' : '#fff7f9');
+        if (meta) meta.setAttribute('content', dark ? '#071816' : '#f7fefc');
       }
 
       watch(() => state.settings.dark, () => {
@@ -842,10 +856,12 @@
             token: uid('tok') + uid('tok'),
             authToken: auth.token,
             phone: auth.phone || '',
+            email: auth.email || '',
+            links: auth.links || {},
             accountId: state.me.accountId,
             createdAt: now, lastActiveAt: now,
             expiresAt: auth.expiresAt || (now + ttl),
-            remember: !!remember, deviceId, method: 'password'
+            remember: !!remember, deviceId, method: auth.method || 'password'
           };
           authVerified.value = true;
           authExpired.value = false;
@@ -971,11 +987,33 @@
         if (kind === 'recover' && !recoverChallenge.value) {
           if (!recoverForm.phone && state.session && state.session.phone) recoverForm.phone = state.session.phone;
         }
+        if (kind === 'email') {
+          emailChallenge.value = null;
+          emailForm.mode = 'login';
+          emailForm.email = (state.session && state.session.email) || '';
+          emailForm.name = '';
+          emailForm.password = '';
+        }
+        if (kind === 'link') {
+          linkForm.handle = (linkedAccounts.value.instagram && linkedAccounts.value.instagram.handle) || '';
+        }
         authSheet.value = kind;
+      }
+
+      function openEmailSheet(mode) {
+        authSheetError.value = '';
+        authSheetBusy.value = false;
+        emailChallenge.value = null;
+        emailForm.mode = mode || 'login';
+        emailForm.email = (state.session && state.session.email) || '';
+        emailForm.name = '';
+        emailForm.password = '';
+        authSheet.value = 'email';
       }
 
       function closeAuthSheet() {
         if (authSheet.value === 'recover') recoverChallenge.value = null;
+        if (authSheet.value === 'email') emailChallenge.value = null;
         authSheet.value = null;
         authSheetError.value = '';
         authSheetBusy.value = false;
@@ -983,6 +1021,8 @@
 
       function applyAuthSession(data, remember) {
         if (data.accountId) state.me.accountId = data.accountId;
+        if (!state.me.name && data.name) state.me.name = data.name;
+        if (!state.me.email && data.email) state.me.email = data.email;
         ensureSession(!!remember, data);
         persistNow();
       }
@@ -1145,6 +1185,200 @@
         }
       }
 
+      async function loadOauthStatus() {
+        try {
+          const data = await authRequest('/oauth/status', null, 'GET');
+          oauthStatus.value = {
+            google: { configured: !!(data.google && data.google.configured) },
+            facebook: { configured: !!(data.facebook && data.facebook.configured) },
+            demo: !!data.demo
+          };
+        } catch (err) { /* auth server unavailable; buttons fall back to guidance */ }
+      }
+
+      function consumeOauthRedirect() {
+        let params;
+        try { params = new URLSearchParams(location.search); } catch (e) { return; }
+        const token = params.get('oauth_token');
+        const error = params.get('oauth_error');
+        if (!token && !error) return;
+        const provider = sanitizeRoom(params.get('oauth_provider') || '');
+        try {
+          const url = new URL(location.href);
+          ['oauth_token', 'oauth_error', 'oauth_provider'].forEach((k) => url.searchParams.delete(k));
+          history.replaceState({}, '', url.pathname + (url.search ? url.search : '') + url.hash);
+        } catch (e) { /* ignore */ }
+        if (token) {
+          state.session = Object.assign({}, state.session || {}, { authToken: token, method: provider || 'oauth' });
+          refreshAuthStatus().then(() => {
+            tab.value = 'discover';
+            burstBackground();
+            toast('match', 'Signed in with ' + (provider || 'social account'), 'Your profile is connected.');
+          });
+          return;
+        }
+        const messages = {
+          not_configured: 'This server is missing the OAuth keys for that provider.',
+          denied: 'You cancelled the sign-in. Nothing changed.',
+          state_expired: 'That sign-in link expired. Try again.',
+          provider_error: 'The provider could not complete the sign-in.',
+          session_expired: 'Your session expired before linking finished. Sign in again.',
+          link_conflict: 'That provider is already linked to a different profile.',
+          link_failed: 'Linking failed. Try again.',
+          missing_code: 'The provider did not return a code.',
+          callback_failed: 'Something went wrong completing sign-in.'
+        };
+        toast('system', 'Sign-in not completed', messages[error] || 'Try again.');
+      }
+
+      async function socialSignIn(provider) {
+        const status = oauthStatus.value[provider] || {};
+        if (status.configured) {
+          window.location.href = authEndpoint('/oauth/' + provider + '/start');
+          return;
+        }
+        if (oauthStatus.value.demo) {
+          authSheetBusy.value = true;
+          try {
+            const data = await authRequest('/social/demo', { provider });
+            applyAuthSession(data, true);
+            authSheet.value = null;
+            tab.value = 'discover';
+            burstBackground();
+            toast('match', 'Signed in with ' + provider, 'Demo mode — add ' + provider + ' OAuth keys on the server for the real flow.');
+          } catch (err) {
+            toast('system', 'Sign-in failed', err.message);
+          } finally {
+            authSheetBusy.value = false;
+          }
+          return;
+        }
+        toast('system', 'Not configured yet', 'This server needs ' + provider + ' OAuth keys before that button works.');
+      }
+
+      async function submitEmailStart() {
+        const mode = emailForm.mode;
+        const body = { email: (emailForm.email || '').trim(), purpose: mode === 'link' ? 'link' : mode };
+        if (!body.email) { authSheetError.value = 'Enter your email address.'; return; }
+        if (mode === 'login' || mode === 'signup') {
+          if ((emailForm.password || '').length < 8) { authSheetError.value = 'Password needs at least 8 characters.'; return; }
+          body.password = emailForm.password;
+          body.name = (emailForm.name || '').trim();
+        }
+        if (mode === 'link') body.token = state.session && state.session.authToken;
+        authSheetBusy.value = true;
+        authSheetError.value = '';
+        try {
+          const data = await authRequest('/email/start', body);
+          emailChallenge.value = {
+            challengeId: data.challengeId,
+            expiresAt: data.expiresAt,
+            destination: data.destination || body.email,
+            mode,
+            devCode: data.devCode || ''
+          };
+          if (data.devCode) {
+            toast('system', 'Demo email code', 'Email delivery is not connected yet, so your code is ' + data.devCode + '.');
+          }
+        } catch (err) {
+          authSheetError.value = err.message;
+        } finally {
+          authSheetBusy.value = false;
+        }
+      }
+
+      async function submitEmailVerify() {
+        if (!emailChallenge.value) return;
+        const code = ((emailForm.code || '') + '').replace(/[^\d]/g, '');
+        if (code.length !== 6) { authSheetError.value = 'Enter the 6-digit code from your email.'; return; }
+        authSheetBusy.value = true;
+        authSheetError.value = '';
+        const mode = emailChallenge.value.mode;
+        try {
+          const data = await authRequest('/email/verify', {
+            challengeId: emailChallenge.value.challengeId,
+            code,
+            password: emailForm.password,
+            name: emailForm.name,
+            token: state.session && state.session.authToken
+          });
+          applyAuthSession(data, true);
+          emailChallenge.value = null;
+          emailForm.code = '';
+          emailForm.password = '';
+          authSheet.value = null;
+          tab.value = 'discover';
+          burstBackground();
+          toast('match', mode === 'link' ? 'Email linked' : 'Signed in', mode === 'link' ? 'That email is now connected to your profile.' : 'Your email is verified and your account is secured.');
+        } catch (err) {
+          authSheetError.value = err.message;
+        } finally {
+          authSheetBusy.value = false;
+        }
+      }
+
+      function linkProvider(provider) {
+        if (!state.session || !state.session.authToken) {
+          toast('system', 'Sign in first', 'Sign in to connect Google, Facebook, Instagram or email to your profile.');
+          openAuthSheet('login');
+          return;
+        }
+        if (provider === 'email') { openEmailSheet('link'); return; }
+        if (provider === 'instagram') { openAuthSheet('link'); return; }
+        const status = oauthStatus.value[provider] || {};
+        if (status.configured) {
+          window.location.href = authEndpoint('/oauth/' + provider + '/start') + '?token=' + encodeURIComponent(state.session.authToken);
+          return;
+        }
+        if (oauthStatus.value.demo) {
+          (async () => {
+            try {
+              const data = await authRequest('/social/demo', { provider, token: state.session.authToken });
+              applyAuthSession(data, state.session.remember !== false);
+              toast('match', provider.charAt(0).toUpperCase() + provider.slice(1) + ' linked', 'Demo mode — add OAuth keys on the server to use the real provider.');
+            } catch (err) {
+              toast('system', 'Could not link', err.message);
+            }
+          })();
+          return;
+        }
+        toast('system', 'Not configured yet', 'Add ' + provider + ' OAuth keys on the server to enable linking.');
+      }
+
+      async function submitLink() {
+        const handle = (linkForm.handle || '').trim().replace(/^@/, '');
+        if (!handle) { authSheetError.value = 'Enter your Instagram handle.'; return; }
+        authSheetBusy.value = true;
+        authSheetError.value = '';
+        try {
+          const data = await authRequest('/link', { type: 'instagram', value: handle, token: state.session && state.session.authToken });
+          if (state.session) state.session.links = data.links;
+          authSheet.value = null;
+          toast('system', 'Instagram linked', '@' + handle + ' is now shown on your profile.');
+        } catch (err) {
+          authSheetError.value = err.message;
+        } finally {
+          authSheetBusy.value = false;
+        }
+      }
+
+      function unlinkAccount(type) {
+        openDialog({
+          title: 'Disconnect ' + type + '?',
+          text: 'You can connect it again any time from Settings.',
+          confirmText: 'Disconnect', cancelText: 'Keep linked', icon: 'lucide:unlink',
+          onConfirm: async () => {
+            try {
+              const data = await authRequest('/unlink', { type, token: state.session && state.session.authToken });
+              if (state.session) state.session.links = data.links;
+              toast('system', 'Disconnected', type + ' was removed from your profile.');
+            } catch (err) {
+              toast('system', 'Could not disconnect', err.message);
+            }
+          }
+        });
+      }
+
       async function refreshAuthStatus() {
         if (!state.session) return;
         if (!state.session.authToken) { authVerified.value = false; return; }
@@ -1155,6 +1389,8 @@
           authServerMissing.value = false;
           if (data.expiresAt) state.session.expiresAt = data.expiresAt;
           if (data.phone) state.session.phone = data.phone;
+          if (data.email) state.session.email = data.email;
+          if (data.links) state.session.links = data.links;
           if (data.accountId) state.me.accountId = data.accountId;
         } catch (err) {
           if (err.status === 401) {
@@ -2123,7 +2359,7 @@
         }
         if (state.swipes.liked.indexOf(userId) === -1) state.swipes.liked.push(userId);
         let matched = false;
-        if (dir === 'super' || user.likesYou || Math.random() < 0.28) {
+        if (user.likesYou) {
           matched = createMatch(user);
         }
         historyEntry.matched = !!matched;
@@ -2203,7 +2439,7 @@
         if (state.swipes.liked.indexOf(u.id) === -1) state.swipes.liked.push(u.id);
         state.swipes.passed = state.swipes.passed.filter((id) => id !== u.id);
         let matched = false;
-        if (u.likesYou || Math.random() < 0.42) matched = createMatch(u);
+        if (u.likesYou) matched = createMatch(u);
         if (!matched) {
           toast('like', 'Spark sent', u.name + ' will feel that one.');
         }
@@ -3218,6 +3454,8 @@
         presenceTimer = setInterval(presenceTick, 12000);
         sessionTimer = setInterval(checkSession, 20000);
         probeServer();
+        consumeOauthRedirect();
+        loadOauthStatus();
         refreshAuthStatus();
         window.addEventListener('keydown', onKey);
         window.addEventListener('pointerdown', onAppActivity, { passive: true });
@@ -3268,6 +3506,8 @@
         loginForm, recoverForm, recoverChallenge, verifyForm, verifyChallenge,
         authBanner, authBannerAction, openAuthSheet, closeAuthSheet,
         submitVerify, submitLogin, startRecovery, submitRecovery, refreshAuthStatus,
+        emailForm, emailChallenge, openEmailSheet, submitEmailStart, submitEmailVerify,
+        linkForm, submitLink, linkProvider, unlinkAccount, oauthStatus, linkedAccounts, socialSignIn,
         pairOffer, adoptPair, skipPairOffer,
         live, syncOpen, openSync, syncModeLabel, syncModeHint, syncDotClass, syncStatusClass,
         connectedDevices, connectedCount, deviceId, deviceName, roomLabel, roomDraft, serverDraft,
@@ -3335,8 +3575,8 @@
       const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 120);
       camera.position.set(0, 0, 16);
 
-      const PALETTE_LIGHT = [0xf472b6, 0xfda4af, 0xc4b5fd, 0xf9a8d4];
-      const PALETTE_DARK = [0xf43f5e, 0xfb7185, 0xa78bfa, 0xf0abfc];
+      const PALETTE_LIGHT = [0x2dd4bf, 0x22d3ee, 0x818cf8, 0xa7f3d0];
+      const PALETTE_DARK = [0x0d9488, 0x0891b2, 0x6366f1, 0x22d3ee];
       let palette = document.documentElement.classList.contains('dark') ? PALETTE_DARK : PALETTE_LIGHT;
 
       function heartTexture() {

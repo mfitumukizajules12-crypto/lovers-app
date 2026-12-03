@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#fff7f9" />
+  <meta name="theme-color" content="#f7fefc" />
   <meta name="description" content="Lover's.app — a private, local-first dating experience. Swipe, share moments, match and message." />
   <title>Lover's.app — Find your spark</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='24' fill='%23f43f5e'/><path d='M50 78C30 64 18 52 18 38a16 16 0 0 1 29-9l3 4 3-4a16 16 0 0 1 29 9c0 14-12 26-32 40z' fill='white'/></svg>" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='24' fill='%230d9488'/><path d='M50 78C30 64 18 52 18 38a16 16 0 0 1 29-9l3 4 3-4a16 16 0 0 1 29 9c0 14-12 26-32 40z' fill='white'/></svg>" />
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -21,6 +21,23 @@
           fontFamily: {
             sans: ['Plus Jakarta Sans', 'ui-sans-serif', 'system-ui', 'sans-serif'],
             display: ['Playfair Display', 'Georgia', 'serif']
+          },
+          colors: {
+            rose: {
+              DEFAULT: '#14b8a6',
+              50: '#f0fdfa', 100: '#ccfbf1', 200: '#99f6e4', 300: '#5eead4', 400: '#2dd4bf',
+              500: '#14b8a6', 600: '#0d9488', 700: '#0f766e', 800: '#115e59', 900: '#134e4a', 950: '#042f2e'
+            },
+            fuchsia: {
+              DEFAULT: '#06b6d4',
+              50: '#ecfeff', 100: '#cffafe', 200: '#a5f3fc', 300: '#67e8f9', 400: '#22d3ee',
+              500: '#06b6d4', 600: '#0891b2', 700: '#0e7490', 800: '#155e75', 900: '#164e63', 950: '#083344'
+            },
+            violet: {
+              DEFAULT: '#6366f1',
+              50: '#eef2ff', 100: '#e0e7ff', 200: '#c7d2fe', 300: '#a5b4fc', 400: '#818cf8',
+              500: '#6366f1', 600: '#4f46e5', 700: '#4338ca', 800: '#3730a3', 900: '#312e81', 950: '#1e1b4b'
+            }
           }
         }
       }
@@ -94,7 +111,7 @@
           <template v-if="authStep === 0">
             <div class="relative mt-7">
               <div class="inline-flex items-center gap-2 chip static">
-                <span class="status-dot online"></span> 42 people nearby right now
+                <span class="status-dot online"></span> Phone-verified members, no bots
               </div>
               <h1 class="font-display text-[43px] leading-[1.02] mt-4 text-balance">
                 Find your <span class="italic rose-text">person.</span>
@@ -127,13 +144,24 @@
               <button class="btn-primary w-full" @click="startOnboarding">
                 Create my profile <iconify-icon icon="lucide:arrow-right"></iconify-icon>
               </button>
+              <div class="grid grid-cols-2 gap-2">
+                <button class="btn-ghost w-full !text-[11px]" :disabled="authSheetBusy" @click="socialSignIn('google')">
+                  <iconify-icon icon="logos:google-icon"></iconify-icon> Google
+                </button>
+                <button class="btn-ghost w-full !text-[11px]" :disabled="authSheetBusy" @click="socialSignIn('facebook')">
+                  <iconify-icon icon="logos:facebook"></iconify-icon> Facebook
+                </button>
+              </div>
+              <button class="btn-ghost w-full" @click="openAuthSheet('email')">
+                <iconify-icon icon="lucide:mail"></iconify-icon> Sign in with email
+              </button>
               <button class="btn-ghost w-full" @click="startDemo">
                 <iconify-icon icon="lucide:sparkles"></iconify-icon> Explore the demo instantly
               </button>
             </div>
 
             <p class="relative text-center text-[9.5px] leading-relaxed text-muted mt-4">
-              Protected by a password, 2-step phone verification and account recovery.
+              Sign in with a phone number, Google, Facebook or email — protected by 2-step verification and account recovery.
               Your profile lives in this browser and on devices you pair.
             </p>
             <button class="relative w-full text-center text-[10px] font-extrabold text-rose mt-2" @click="openAuthSheet('login')">
@@ -824,7 +852,7 @@
                           :stroke-dasharray="100.5" :stroke-dashoffset="100.5 - (100.5 * profileCompletion / 100)" />
                         <defs>
                           <linearGradient id="pg" x1="0" y1="0" x2="1" y2="1">
-                            <stop offset="0%" stop-color="#fb7185" /><stop offset="100%" stop-color="#a855f7" />
+                            <stop offset="0%" stop-color="#2dd4bf" /><stop offset="100%" stop-color="#6366f1" />
                           </linearGradient>
                         </defs>
                       </svg>
@@ -1254,7 +1282,7 @@
               <button class="flex-1 py-1.5 rounded-full text-[11px] font-extrabold transition" :class="composerMode === 'story' ? 'bg-white dark:bg-slate-800 shadow-sm text-rose' : 'text-muted'" @click="setComposerMode('story')">Story · 24h</button>
             </div>
 
-            <div class="relative mt-3 rounded-2xl overflow-hidden aspect-[1/0.9] bg-[#f6dfe7]">
+            <div class="relative mt-3 rounded-2xl overflow-hidden aspect-[1/0.9] bg-[#e4f7f4]">
               <img v-if="composerForm.photo" :src="composerForm.photo" alt="" class="absolute inset-0 w-full h-full object-cover" />
               <div v-else class="vibe-art" :style="{ background: composerBg }">
                 <span class="orb o1"></span><span class="orb o2"></span><span class="orb o3"></span>
@@ -1426,6 +1454,42 @@
                 <div class="flex-1"><p class="text-[11.5px] font-extrabold">Phone &amp; password</p><p class="text-[9.5px] text-muted">{{ state.session && state.session.authToken ? '2-step verification is on for this account.' : 'Sign in with your phone number to secure this profile.' }}</p></div>
                 <button v-if="!state.session || !state.session.authToken" class="btn-ghost !text-[9.5px] !py-1.5 !px-2.5" @click="settingsOpen = false; openAuthSheet('login')">Sign in</button>
                 <span v-else class="chip static !text-[9px] !py-1"><iconify-icon icon="lucide:check" class="text-emerald-500"></iconify-icon></span>
+              </div>
+              <div class="rounded-2xl p-3.5 bg-white/55 dark:bg-white/5 border border-[var(--line)]">
+                <p class="text-[9.5px] font-extrabold uppercase tracking-[0.14em] text-muted flex items-center gap-1.5">
+                  <iconify-icon icon="lucide:link"></iconify-icon> Linked accounts
+                </p>
+                <div class="mt-2.5 space-y-2">
+                  <div class="flex items-center gap-2.5">
+                    <iconify-icon icon="logos:google-icon" class="text-[16px] flex-none"></iconify-icon>
+                    <p class="flex-1 text-[11px] font-bold">Google</p>
+                    <span v-if="linkedAccounts.google" class="chip static !text-[8.5px] !py-0.5"><iconify-icon icon="lucide:check" class="text-emerald-500"></iconify-icon> Connected</span>
+                    <button v-else class="btn-ghost !text-[9px] !py-1 !px-2.5" @click="settingsOpen = false; linkProvider('google')">Connect</button>
+                  </div>
+                  <div class="flex items-center gap-2.5">
+                    <iconify-icon icon="logos:facebook" class="text-[16px] flex-none"></iconify-icon>
+                    <p class="flex-1 text-[11px] font-bold">Facebook</p>
+                    <span v-if="linkedAccounts.facebook" class="chip static !text-[8.5px] !py-0.5"><iconify-icon icon="lucide:check" class="text-emerald-500"></iconify-icon> Connected</span>
+                    <button v-else class="btn-ghost !text-[9px] !py-1 !px-2.5" @click="settingsOpen = false; linkProvider('facebook')">Connect</button>
+                  </div>
+                  <div class="flex items-center gap-2.5">
+                    <iconify-icon icon="logos:instagram-icon" class="text-[16px] flex-none"></iconify-icon>
+                    <p class="flex-1 text-[11px] font-bold truncate">Instagram
+                      <span v-if="linkedAccounts.instagram" class="text-muted font-semibold">@{{ linkedAccounts.instagram.handle }}</span>
+                    </p>
+                    <button v-if="linkedAccounts.instagram" class="icon-btn !w-6 !h-6" @click="unlinkAccount('instagram')" aria-label="Disconnect Instagram"><iconify-icon icon="lucide:x" class="text-[11px]"></iconify-icon></button>
+                    <button v-else class="btn-ghost !text-[9px] !py-1 !px-2.5" @click="settingsOpen = false; linkProvider('instagram')">Connect</button>
+                  </div>
+                  <div class="flex items-center gap-2.5">
+                    <iconify-icon icon="lucide:mail" class="text-[15px] flex-none text-muted"></iconify-icon>
+                    <p class="flex-1 text-[11px] font-bold truncate">Email
+                      <span v-if="state.session && state.session.email" class="text-muted font-semibold">{{ state.session.email }}</span>
+                    </p>
+                    <span v-if="state.session && state.session.email" class="chip static !text-[8.5px] !py-0.5"><iconify-icon icon="lucide:check" class="text-emerald-500"></iconify-icon> Connected</span>
+                    <button v-else class="btn-ghost !text-[9px] !py-1 !px-2.5" @click="settingsOpen = false; linkProvider('email')">Connect</button>
+                  </div>
+                </div>
+                <p class="text-[8.5px] text-muted mt-2 leading-relaxed">Google &amp; Facebook use secure OAuth. Instagram links are display-only.</p>
               </div>
               <div class="flex items-center gap-3 p-3 rounded-2xl hover:bg-white/50 dark:hover:bg-white/5">
                 <div class="icon-circle !w-9 !h-9"><iconify-icon icon="lucide:bell-ring" class="text-[16px]"></iconify-icon></div>
@@ -1770,7 +1834,7 @@
       <transition name="fade">
         <div v-if="goldOpen" class="overlay center" @click.self="goldOpen = false">
           <div class="dialog !max-w-[360px] !p-0 overflow-hidden text-left">
-            <div class="relative p-6 text-white overflow-hidden" style="background: radial-gradient(circle at 80% 0%, #fbbf24 0%, #f59e0b 32%, #f43f5e 100%)">
+            <div class="relative p-6 text-white overflow-hidden" style="background: radial-gradient(circle at 80% 0%, #fbbf24 0%, #f59e0b 32%, #0d9488 100%)">
               <span class="absolute -top-8 -right-8 w-32 h-32 rounded-full bg-white/20 blur-xl"></span>
               <iconify-icon icon="lucide:crown" class="text-[30px]"></iconify-icon>
               <h2 class="font-display text-[28px] leading-tight mt-2">Lover's Gold</h2>
@@ -1871,7 +1935,7 @@
         <form class="dialog animate-pop !max-w-[380px] w-full text-left" @submit.prevent>
           <div class="flex items-start justify-between gap-3">
             <div class="w-11 h-11 rounded-full grid place-items-center bg-rose-soft text-rose flex-none">
-              <iconify-icon :icon="authSheet === 'verify' ? 'lucide:shield-check' : authSheet === 'recover' ? 'lucide:key-round' : 'lucide:log-in'" class="text-[21px]"></iconify-icon>
+              <iconify-icon :icon="authSheet === 'verify' ? 'lucide:shield-check' : authSheet === 'recover' ? 'lucide:key-round' : authSheet === 'email' ? 'lucide:mail' : authSheet === 'link' ? 'lucide:link-2' : 'lucide:log-in'" class="text-[21px]"></iconify-icon>
             </div>
             <button type="button" class="icon-btn !w-8 !h-8" @click="closeAuthSheet" aria-label="Close">
               <iconify-icon icon="lucide:x"></iconify-icon>
@@ -1904,6 +1968,42 @@
             </p>
           </div>
 
+          <!-- Email sign-in / sign-up / link -->
+          <div v-else-if="authSheet === 'email' && !emailChallenge" class="mt-4 space-y-3">
+            <div>
+              <label class="field-label">Email address</label>
+              <input class="field" type="email" inputmode="email" v-model.trim="emailForm.email" placeholder="you@example.com" autocomplete="email" />
+            </div>
+            <div v-if="emailForm.mode === 'signup'">
+              <label class="field-label">First name</label>
+              <input class="field" v-model.trim="emailForm.name" maxlength="30" placeholder="Your first name" autocomplete="given-name" />
+            </div>
+            <div v-if="emailForm.mode !== 'link'">
+              <label class="field-label">Password</label>
+              <input class="field" type="password" v-model="emailForm.password" minlength="8" placeholder="At least 8 characters" :autocomplete="emailForm.mode === 'signup' ? 'new-password' : 'current-password'" />
+            </div>
+          </div>
+
+          <!-- Email code -->
+          <div v-else-if="authSheet === 'email'" class="mt-4 space-y-3">
+            <div>
+              <label class="field-label">6-digit code</label>
+              <input class="field tracking-[0.4em] text-center font-extrabold text-[18px]" inputmode="numeric" maxlength="6"
+                v-model.trim="emailForm.code" placeholder="000000" autocomplete="one-time-code" />
+            </div>
+            <p v-if="emailChallenge.devCode" class="text-[10px] text-amber-600 dark:text-amber-300 font-bold">
+              Demo mode: email delivery isn’t connected yet, your code is {{ emailChallenge.devCode }}
+            </p>
+          </div>
+
+          <!-- Instagram link -->
+          <div v-else-if="authSheet === 'link'" class="mt-4 space-y-3">
+            <div>
+              <label class="field-label">Instagram handle</label>
+              <input class="field" v-model.trim="linkForm.handle" maxlength="40" placeholder="@yourhandle" autocomplete="username" />
+            </div>
+          </div>
+
           <!-- Recovery: phone step -->
           <div v-else-if="authSheet === 'recover' && !recoverChallenge" class="mt-4 space-y-3">
             <div>
@@ -1933,7 +2033,16 @@
           </p>
 
           <div class="mt-4 space-y-2">
-            <button v-if="authSheet === 'login'" type="button" class="btn-primary w-full" :disabled="authSheetBusy" @click="submitLogin">
+            <button v-if="authSheet === 'email' && !emailChallenge" type="button" class="btn-primary w-full" :disabled="authSheetBusy" @click="submitEmailStart">
+              <iconify-icon icon="lucide:mail"></iconify-icon> {{ authSheetBusy ? 'Sending…' : emailForm.mode === 'link' ? 'Send confirmation code' : 'Email me a code' }}
+            </button>
+            <button v-else-if="authSheet === 'email'" type="button" class="btn-primary w-full" :disabled="authSheetBusy" @click="submitEmailVerify">
+              <iconify-icon icon="lucide:shield-check"></iconify-icon> {{ authSheetBusy ? 'Verifying…' : emailForm.mode === 'link' ? 'Verify and link email' : 'Verify and sign in' }}
+            </button>
+            <button v-else-if="authSheet === 'link'" type="button" class="btn-primary w-full" :disabled="authSheetBusy" @click="submitLink">
+              <iconify-icon icon="lucide:link-2"></iconify-icon> {{ authSheetBusy ? 'Saving…' : 'Save Instagram handle' }}
+            </button>
+            <button v-else-if="authSheet === 'login'" type="button" class="btn-primary w-full" :disabled="authSheetBusy" @click="submitLogin">
               <iconify-icon icon="lucide:log-in"></iconify-icon> {{ authSheetBusy ? 'Checking…' : 'Continue' }}
             </button>
             <button v-else-if="authSheet === 'verify'" type="button" class="btn-primary w-full" :disabled="authSheetBusy" @click="submitVerify">
@@ -1949,6 +2058,22 @@
             <p v-if="authSheet === 'login'" class="text-center text-[10px] text-muted">
               <button type="button" class="font-extrabold text-rose" @click="openAuthSheet('recover')">Forgot password?</button>
               · recover with the phone number from sign-up
+            </p>
+            <p v-else-if="authSheet === 'email'" class="text-center text-[10px] text-muted">
+              <template v-if="emailChallenge">
+                <button type="button" class="font-extrabold text-rose" @click="emailChallenge = null">Use a different email</button>
+              </template>
+              <template v-else-if="emailForm.mode === 'link'">
+                <button type="button" class="font-extrabold text-rose" @click="authSheet = null">Cancel</button>
+              </template>
+              <template v-else>
+                <button type="button" class="font-extrabold text-rose" @click="emailForm.mode = emailForm.mode === 'login' ? 'signup' : 'login'">
+                  {{ emailForm.mode === 'login' ? 'New here? Create an account' : 'Already have an account? Sign in' }}
+                </button>
+              </template>
+            </p>
+            <p v-else-if="authSheet === 'link'" class="text-center text-[10px] text-muted">
+              <button type="button" class="font-extrabold text-rose" @click="authSheet = null">Cancel</button>
             </p>
             <p v-else-if="authSheet === 'recover'" class="text-center text-[10px] text-muted">
               <button type="button" class="font-extrabold text-rose" @click="openAuthSheet('login')">Back to sign in</button>

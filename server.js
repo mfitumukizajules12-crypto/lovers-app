@@ -2,10 +2,26 @@
 'use strict';
 
 const http = require('http');
+const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
+
+// Load .env without external dependencies.
+try {
+  const envPath = path.join(__dirname, '.env');
+  if (fs.existsSync(envPath)) {
+    fs.readFileSync(envPath, 'utf8').split(/\r?\n/).forEach((line) => {
+      const match = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
+      if (!match || line.trim().startsWith('#')) return;
+      if (process.env[match[1]] != null) return;
+      let value = match[2].trim();
+      if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1);
+      process.env[match[1]] = value;
+    });
+  }
+} catch (err) { /* .env is optional */ }
 
 const ROOT = __dirname;
 const PORT = Number(process.env.PORT || 8080);
@@ -23,6 +39,27 @@ const AUTH_SESSION_TTL = 1000 * 60 * 60 * 24 * 30;
 const AUTH_CHALLENGE_TTL = 1000 * 60 * 10;
 const AUTH_DEV_CODES = process.env.AUTH_DEV_CODES !== '0';
 const AUTH_RATE_LIMIT = Number(process.env.AUTH_RATE_LIMIT || 40);
+const PUBLIC_URL = String(process.env.PUBLIC_URL || '').replace(/\/+$/, '');
+const OAUTH = {
+  google: {
+    clientId: process.env.GOOGLE_CLIENT_ID || '',
+    clientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
+    authorize: 'https://accounts.google.com/o/oauth2/v2/auth',
+    token: 'https://oauth2.googleapis.com/token',
+    scope: 'openid email profile'
+  },
+  facebook: {
+    clientId: process.env.FACEBOOK_APP_ID || '',
+    clientSecret: process.env.FACEBOOK_APP_SECRET || '',
+    authorize: 'https://www.facebook.com/v19.0/dialog/oauth',
+    token: 'https://graph.facebook.com/v19.0/oauth/access_token',
+    scope: 'email,public_profile'
+  }
+};
+function oauthConfigured(provider) {
+  const cfg = OAUTH[provider];
+  return Boolean(cfg && cfg.clientId && cfg.clientSecret);
+}
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -63,6 +100,7 @@ function sanitizeName(value) {
 const accounts = new Map();
 const authSessions = new Map();
 const authChallenges = new Map();
+const authOauthStates = new Map();
 const authRate = new Map();
 let authSaveTimer = null;
 
@@ -91,6 +129,45 @@ function findAccountByPhone(digits) {
     }
   }
   return found;
+}
+
+function normalizeEmail(value) {
+  const email = String(value || '').trim().toLowerCase();
+  if (email.length > 200) return '';
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : '';
+}
+
+function findAccountByEmail(email) {
+  const target = normalizeEmail(email);
+  if (!target) return null;
+  for (const acc of accounts.values()) {
+    if (acc.email && acc.email === target) return acc;
+    if (acc.links && acc.links.email && acc.links.email === target) return acc;
+  }
+  return null;
+}
+
+function findAccountByLink(provider, id) {
+  for (const acc of accounts.values()) {
+    if (acc.links && acc.links[provider] && String(acc.links[provider].id) === String(id)) return acc;
+  }
+  return null;
+}
+
+function ensureLinks(account) {
+  if (!account.links || typeof account.links !== 'object') account.links = {};
+  return account.links;
+}
+
+function publicAccount(account) {
+  const links = ensureLinks(account);
+  return {
+    phone: account.phone || '',
+    email: account.email || (links.email || ''),
+    name: account.name,
+    accountId: account.accountId,
+    links
+  };
 }
 
 function hashPassword(password, salt) {
@@ -122,13 +199,16 @@ function rateLimited(ip) {
   return entry.count > AUTH_RATE_LIMIT;
 }
 
-function issueChallenge(phone, purpose, name) {
+function issueChallenge(target, purpose, name) {
   const now = Date.now();
   authChallenges.forEach((c, key) => { if (c.expiresAt <= now) authChallenges.delete(key); });
   const id = crypto.randomBytes(12).toString('hex');
   const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+  const isEmail = String(target || '').startsWith('email:');
   const challenge = {
-    phone,
+    target: isEmail ? target : String(target || ''),
+    phone: isEmail ? '' : String(target || ''),
+    email: isEmail ? target.slice(6) : '',
     purpose,
     name: name || '',
     codeHash: hashSecret(code),
@@ -136,12 +216,18 @@ function issueChallenge(phone, purpose, name) {
     attempts: 0
   };
   authChallenges.set(id, challenge);
-  console.log('[auth] ' + purpose + ' code for +' + phone + ': ' + code);
-  return { id, code, expiresAt: challenge.expiresAt };
+  console.log('[auth] ' + purpose + ' code for ' + (isEmail ? 'email:' + challenge.email : '+' + challenge.phone) + ': ' + code);
+  return { id, code, expiresAt: challenge.expiresAt, email: challenge.email, phone: challenge.phone };
 }
 
 function challengePayload(challenge) {
-  const out = { challengeId: challenge.id, expiresAt: challenge.expiresAt, demo: AUTH_DEV_CODES };
+  const out = {
+    challengeId: challenge.id,
+    expiresAt: challenge.expiresAt,
+    demo: AUTH_DEV_CODES,
+    channel: challenge.email ? 'email' : 'phone',
+    destination: challenge.email || challenge.phone
+  };
   if (AUTH_DEV_CODES) out.devCode = challenge.code;
   return out;
 }
@@ -150,6 +236,8 @@ function createAccount(phone, password, name, accountId) {
   const salt = crypto.randomBytes(16).toString('hex');
   const account = {
     phone,
+    email: '',
+    links: {},
     accountId: sanitizeAccountId(accountId) || ('acc-' + crypto.randomBytes(8).toString('hex')),
     name: sanitizeName(name),
     salt,
@@ -161,11 +249,53 @@ function createAccount(phone, password, name, accountId) {
   return account;
 }
 
+function createEmailAccount(email, password, name) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const account = {
+    phone: '',
+    email,
+    links: { email },
+    accountId: 'acc-' + crypto.randomBytes(8).toString('hex'),
+    name: sanitizeName(name || email.split('@')[0]),
+    salt,
+    hash: hashPassword(password, salt),
+    createdAt: Date.now()
+  };
+  accounts.set('email:' + email, account);
+  saveAuthSoon();
+  return account;
+}
+
+function createSocialAccount(provider, profile) {
+  const account = {
+    phone: '',
+    email: profile.email ? normalizeEmail(profile.email) : '',
+    links: {},
+    accountId: 'acc-' + crypto.randomBytes(8).toString('hex'),
+    name: sanitizeName(profile.name || provider + ' user'),
+    salt: '',
+    hash: '',
+    createdAt: Date.now()
+  };
+  ensureLinks(account)[provider] = {
+    id: String(profile.id),
+    name: profile.name || '',
+    email: profile.email || '',
+    at: Date.now()
+  };
+  if (profile.email && !account.email) account.email = normalizeEmail(profile.email);
+  accounts.set('social:' + provider + ':' + profile.id, account);
+  saveAuthSoon();
+  return account;
+}
+
+
 function createSession(account) {
   const token = crypto.randomBytes(32).toString('hex');
   const record = {
     tokenHash: hashSecret(token),
-    phone: account.phone,
+    phone: account.phone || '',
+    email: account.email || '',
     accountId: account.accountId,
     name: account.name,
     createdAt: Date.now(),
@@ -173,13 +303,15 @@ function createSession(account) {
   };
   authSessions.set(record.tokenHash, record);
   saveAuthSoon();
-  return {
+  return Object.assign({
     token,
     expiresAt: record.expiresAt,
-    phone: account.phone,
+    phone: account.phone || '',
+    email: account.email || '',
+    links: ensureLinks(account),
     accountId: account.accountId,
     name: account.name
-  };
+  });
 }
 
 function loadAuth() {
@@ -187,7 +319,16 @@ function loadAuth() {
     if (!fs.existsSync(AUTH_FILE)) return;
     const parsed = JSON.parse(fs.readFileSync(AUTH_FILE, 'utf8'));
     (parsed.accounts || []).forEach((a) => {
-      if (a && a.phone && a.salt && a.hash) accounts.set(a.phone, a);
+      if (!a) return;
+      if (!a.links || typeof a.links !== 'object') a.links = {};
+      if (a.phone) {
+        accounts.set(a.phone, a);
+      } else if (a.email) {
+        accounts.set('email:' + a.email, a);
+      } else {
+        const provider = Object.keys(a.links).find((k) => a.links[k] && a.links[k].id);
+        if (provider) accounts.set('social:' + provider + ':' + a.links[provider].id, a);
+      }
     });
     (parsed.sessions || []).forEach((s) => {
       if (s && s.tokenHash && s.expiresAt > Date.now()) authSessions.set(s.tokenHash, s);
@@ -456,6 +597,324 @@ function handleAuthLogin(req, res) {
   })();
 }
 
+function accountByToken(rawToken) {
+  const record = authSessions.get(hashSecret(String(rawToken || '')));
+  if (!record || record.expiresAt <= Date.now()) return null;
+  return Array.from(accounts.values()).find((acc) => acc.accountId === record.accountId) || null;
+}
+
+function bearerToken(req) {
+  const header = String(req.headers.authorization || '');
+  if (header.startsWith('Bearer ')) return header.slice(7).trim();
+  return '';
+}
+
+function publicBase(req) {
+  if (PUBLIC_URL) return PUBLIC_URL;
+  const proto = String(req.headers['x-forwarded-proto'] || 'http').split(',')[0].trim();
+  return proto + '://' + (req.headers.host || ('localhost:' + PORT));
+}
+
+function httpsJson(method, target, options) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(target);
+    const req = https.request({
+      hostname: u.hostname,
+      path: u.pathname + u.search,
+      method,
+      headers: (options && options.headers) || {}
+    }, (res) => {
+      let raw = '';
+      res.on('data', (chunk) => { raw += chunk; });
+      res.on('end', () => {
+        let parsed = {};
+        try { parsed = JSON.parse(raw); } catch (err) { parsed = { raw }; }
+        if (!res.statusCode || res.statusCode >= 400) {
+          const error = new Error(parsed.error_description || parsed.error && parsed.error.message || 'OAuth request failed');
+          error.status = res.statusCode;
+          error.body = parsed;
+          reject(error);
+          return;
+        }
+        resolve(parsed);
+      });
+    });
+    req.on('error', reject);
+    req.setTimeout(15000, () => req.destroy(new Error('OAuth request timed out')));
+    if (options && options.body) req.write(options.body);
+    req.end();
+  });
+}
+
+async function oauthProfile(provider, code, redirectUri) {
+  const cfg = OAUTH[provider];
+  if (provider === 'google') {
+    const form = new URLSearchParams({
+      code,
+      client_id: cfg.clientId,
+      client_secret: cfg.clientSecret,
+      redirect_uri: redirectUri,
+      grant_type: 'authorization_code'
+    }).toString();
+    const tokens = await httpsJson('POST', cfg.token, {
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Content-Length': Buffer.byteLength(form) },
+      body: form
+    });
+    const me = await httpsJson('GET', 'https://www.googleapis.com/oauth2/v2/userinfo', {
+      headers: { Authorization: 'Bearer ' + tokens.access_token }
+    });
+    return { id: me.id, name: me.name || me.email || 'Google user', email: me.email || '' };
+  }
+  if (provider === 'facebook') {
+    const tokenUrl = cfg.token + '?' + new URLSearchParams({
+      client_id: cfg.clientId,
+      client_secret: cfg.clientSecret,
+      redirect_uri: redirectUri,
+      code
+    }).toString();
+    const tokens = await httpsJson('GET', tokenUrl);
+    const meUrl = 'https://graph.facebook.com/v19.0/me?' + new URLSearchParams({
+      fields: 'id,name,email',
+      access_token: tokens.access_token
+    }).toString();
+    const me = await httpsJson('GET', meUrl);
+    return { id: me.id, name: me.name || 'Facebook user', email: me.email || '' };
+  }
+  throw new Error('Unknown provider');
+}
+
+function attachProviderLink(account, provider, profile) {
+  const links = ensureLinks(account);
+  const existing = links[provider];
+  if (existing && String(existing.id) !== String(profile.id)) {
+    const error = new Error('This account is already linked to a different ' + provider + ' profile.');
+    error.status = 409;
+    throw error;
+  }
+  links[provider] = {
+    id: String(profile.id),
+    name: profile.name || '',
+    email: profile.email || '',
+    at: Date.now()
+  };
+  if (!account.email && profile.email) account.email = normalizeEmail(profile.email);
+  saveAuthSoon();
+}
+
+function handleEmailStart(req, res) {
+  return (async () => {
+    if (rateLimited(req.socket.remoteAddress || 'unknown')) return authError(res, 429, 'Too many attempts. Try again in a few minutes.');
+    let body;
+    try { body = await readJson(req); } catch (err) { return authError(res, 400, 'Invalid request body.'); }
+    const email = normalizeEmail(body.email);
+    if (!email) return authError(res, 400, 'Enter a valid email address.');
+    const purpose = String(body.purpose || 'login');
+    if (!['login', 'signup', 'link'].includes(purpose)) return authError(res, 400, 'Unsupported email action.');
+
+    if (purpose === 'signup') {
+      if (!validPassword(body.password)) return authError(res, 400, 'Password must be at least 8 characters.');
+      if (findAccountByEmail(email)) return authError(res, 409, 'This email already has an account. Sign in instead.');
+    } else if (purpose === 'login') {
+      if (!findAccountByEmail(email)) return authError(res, 404, 'No account uses that email address.');
+    } else {
+      const account = accountByToken(bearerToken(req) || body.token);
+      if (!account) return authError(res, 401, 'Sign in again to link an email.');
+      if (findAccountByEmail(email) && findAccountByEmail(email) !== account) return authError(res, 409, 'That email is already used by another account.');
+      const challenge = issueChallenge('email:' + email, 'email-link', account.name);
+      const payload = challengePayload(challenge);
+      return sendJSON(res, 200, Object.assign({ ok: true, email }, payload));
+    }
+
+    const challenge = issueChallenge('email:' + email, 'email-' + purpose, body.name || '');
+    const payload = challengePayload(challenge);
+    sendJSON(res, 200, Object.assign({ ok: true, email }, payload));
+  })();
+}
+
+function handleEmailVerify(req, res) {
+  return (async () => {
+    if (rateLimited(req.socket.remoteAddress || 'unknown')) return authError(res, 429, 'Too many attempts. Try again in a few minutes.');
+    let body;
+    try { body = await readJson(req); } catch (err) { return authError(res, 400, 'Invalid request body.'); }
+    const purposes = ['email-signup', 'email-login', 'email-link'];
+    const pending = authChallenges.get(String(body.challengeId || ''));
+    if (!pending || !purposes.includes(pending.purpose)) return authError(res, 400, 'That code expired. Request a new one.');
+    const result = takeChallenge(body.challengeId, pending.purpose, body.code);
+    if (!result.challenge) return authError(res, ...result.error);
+    const challenge = result.challenge;
+    authChallenges.delete(String(body.challengeId));
+    let account = null;
+
+    if (challenge.purpose === 'email-signup') {
+      if (findAccountByEmail(challenge.email)) return authError(res, 409, 'This email already has an account. Sign in instead.');
+      if (!validPassword(body.password)) return authError(res, 400, 'Password must be at least 8 characters.');
+      account = createEmailAccount(challenge.email, body.password, body.name || challenge.name);
+    } else if (challenge.purpose === 'email-login') {
+      account = findAccountByEmail(challenge.email);
+      if (!account) return authError(res, 404, 'No account uses that email address.');
+    } else {
+      account = accountByToken(bearerToken(req) || body.token);
+      if (!account) return authError(res, 401, 'Sign in again to link an email.');
+      account.email = challenge.email;
+      ensureLinks(account).email = challenge.email;
+      saveAuthSoon();
+    }
+
+    sendJSON(res, 200, Object.assign({ ok: true }, createSession(account)));
+  })();
+}
+
+function handleOauthStatus(req, res) {
+  sendJSON(res, 200, {
+    ok: true,
+    google: { configured: oauthConfigured('google') },
+    facebook: { configured: oauthConfigured('facebook') },
+    demo: AUTH_DEV_CODES
+  });
+}
+
+function handleOauthStart(req, res, url, provider) {
+  if (!OAUTH[provider]) return authError(res, 404, 'Unknown provider.');
+  const base = publicBase(req);
+  if (!oauthConfigured(provider)) {
+    res.writeHead(302, { Location: '/?oauth_error=not_configured&provider=' + provider });
+    res.end();
+    return;
+  }
+  const state = crypto.randomBytes(16).toString('hex');
+  const linkAccount = accountByToken(url.searchParams.get('token') || '');
+  authOauthStates.set(state, {
+    provider,
+    accountId: linkAccount ? linkAccount.accountId : '',
+    createdAt: Date.now()
+  });
+  const cfg = OAUTH[provider];
+  const params = new URLSearchParams({
+    client_id: cfg.clientId,
+    redirect_uri: base + '/api/auth/oauth/' + provider + '/callback',
+    response_type: 'code',
+    scope: cfg.scope,
+    state
+  });
+  res.writeHead(302, { Location: cfg.authorize + '?' + params.toString() });
+  res.end();
+}
+
+function handleOauthCallback(req, res, url, provider) {
+  const redirectError = (code) => {
+    res.writeHead(302, { Location: '/?oauth_error=' + encodeURIComponent(code) + '&provider=' + provider });
+    res.end();
+  };
+  const state = String(url.searchParams.get('state') || '');
+  const entry = authOauthStates.get(state);
+  authOauthStates.delete(state);
+  if (!entry || entry.provider !== provider || Date.now() - entry.createdAt > 10 * 60 * 1000) return redirectError('state_expired');
+  if (url.searchParams.get('error')) return redirectError('denied');
+  const code = String(url.searchParams.get('code') || '');
+  if (!code) return redirectError('missing_code');
+
+  return (async () => {
+    const base = publicBase(req);
+    let profile;
+    try {
+      profile = await oauthProfile(provider, code, base + '/api/auth/oauth/' + provider + '/callback');
+    } catch (err) {
+      console.warn('[auth] oauth ' + provider + ' failed:', err.message);
+      return redirectError('provider_error');
+    }
+    try {
+      let account = null;
+      if (entry.accountId) {
+        account = Array.from(accounts.values()).find((acc) => acc.accountId === entry.accountId) || null;
+        if (!account) return redirectError('session_expired');
+        attachProviderLink(account, provider, profile);
+      } else {
+        account = findAccountByLink(provider, profile.id);
+        if (!account && profile.email) account = findAccountByEmail(profile.email);
+        if (!account) account = createSocialAccount(provider, profile);
+        else attachProviderLink(account, provider, profile);
+      }
+      const session = createSession(account);
+      const target = '/?oauth_token=' + encodeURIComponent(session.token) + '&oauth_provider=' + provider;
+      res.writeHead(302, { Location: target });
+      res.end();
+    } catch (err) {
+      console.warn('[auth] oauth ' + provider + ' link failed:', err.message);
+      return redirectError(err.status === 409 ? 'link_conflict' : 'link_failed');
+    }
+  })();
+}
+
+function handleSocialDemo(req, res) {
+  return (async () => {
+    if (!AUTH_DEV_CODES) return authError(res, 403, 'Demo sign-in is disabled on this server.');
+    if (rateLimited(req.socket.remoteAddress || 'unknown')) return authError(res, 429, 'Too many attempts. Try again in a few minutes.');
+    let body;
+    try { body = await readJson(req); } catch (err) { return authError(res, 400, 'Invalid request body.'); }
+    const provider = String(body.provider || '');
+    if (!['google', 'facebook'].includes(provider)) return authError(res, 400, 'Unsupported provider.');
+    const email = normalizeEmail(body.email || '');
+    const demoId = 'demo-' + (email ? crypto.createHash('sha256').update(provider + ':' + email).digest('hex').slice(0, 16) : crypto.randomBytes(8).toString('hex'));
+    const existing = accountByToken(bearerToken(req) || body.token);
+    if (existing) {
+      const clash = findAccountByLink(provider, demoId);
+      if (clash && clash !== existing) return authError(res, 409, 'That ' + provider + ' profile is already linked to another account.');
+      attachProviderLink(existing, provider, {
+        id: demoId,
+        name: body.name || provider + ' demo member',
+        email
+      });
+      return sendJSON(res, 200, Object.assign({ ok: true, demo: true, linked: true }, createSession(existing)));
+    }
+    let account = findAccountByLink(provider, demoId);
+    if (!account && email) account = findAccountByEmail(email);
+    if (!account) {
+      account = createSocialAccount(provider, {
+        id: demoId,
+        name: body.name || provider.charAt(0).toUpperCase() + provider.slice(1) + ' demo member',
+        email
+      });
+    } else {
+      attachProviderLink(account, provider, {
+        id: demoId,
+        name: body.name || provider + ' demo member',
+        email
+      });
+    }
+    sendJSON(res, 200, Object.assign({ ok: true, demo: true }, createSession(account)));
+  })();
+}
+
+function handleAccountLink(req, res) {
+  return (async () => {
+    let body;
+    try { body = await readJson(req); } catch (err) { return authError(res, 400, 'Invalid request body.'); }
+    const account = accountByToken(bearerToken(req) || body.token);
+    if (!account) return authError(res, 401, 'Sign in again to link an account.');
+    const type = String(body.type || '');
+    const value = String(body.value || '').trim().slice(0, 80);
+    if (!['instagram', 'tiktok', 'twitter', 'snapchat', 'website'].includes(type)) return authError(res, 400, 'Unsupported link type.');
+    if (!value) return authError(res, 400, 'Enter the handle or address to link.');
+    ensureLinks(account)[type] = { handle: value.replace(/^@/, ''), at: Date.now() };
+    saveAuthSoon();
+    sendJSON(res, 200, { ok: true, links: ensureLinks(account) });
+  })();
+}
+
+function handleAccountUnlink(req, res) {
+  return (async () => {
+    let body;
+    try { body = await readJson(req); } catch (err) { return authError(res, 400, 'Invalid request body.'); }
+    const account = accountByToken(bearerToken(req) || body.token);
+    if (!account) return authError(res, 401, 'Sign in again to update links.');
+    const type = String(body.type || '');
+    if (!['instagram', 'tiktok', 'twitter', 'snapchat', 'website'].includes(type)) return authError(res, 400, 'Unsupported link type.');
+    delete ensureLinks(account)[type];
+    saveAuthSoon();
+    sendJSON(res, 200, { ok: true, links: ensureLinks(account) });
+  })();
+}
+
 function takeChallenge(id, purpose, code) {
   const challenge = authChallenges.get(String(id || ''));
   if (!challenge) return { error: [400, 'That code expired. Request a new one.'] };
@@ -480,13 +939,11 @@ function handleAuthVerify(req, res) {
     if (rateLimited(req.socket.remoteAddress || 'unknown')) return authError(res, 429, 'Too many attempts. Try again in a few minutes.');
     let body;
     try { body = await readJson(req); } catch (err) { return authError(res, 400, 'Invalid request body.'); }
-    const result = takeChallenge(body.challengeId, 'login', body.code);
-    let challenge = result.challenge;
-    if (!challenge) {
-      const signupResult = takeChallenge(body.challengeId, 'signup', body.code);
-      challenge = signupResult.challenge;
-      if (!challenge) return authError(res, ...signupResult.error);
-    }
+    const pending = authChallenges.get(String(body.challengeId || ''));
+    if (!pending || (pending.purpose !== 'login' && pending.purpose !== 'signup')) return authError(res, 400, 'That code expired. Request a new one.');
+    const result = takeChallenge(body.challengeId, pending.purpose, body.code);
+    const challenge = result.challenge;
+    if (!challenge) return authError(res, ...result.error);
     const account = findAccountByPhone(challenge.phone);
     if (!account) return authError(res, 404, 'No account found for this number.');
     authChallenges.delete(String(body.challengeId));
@@ -538,13 +995,14 @@ function handleAuthSession(req, res, url) {
     if (record) authSessions.delete(key);
     return authError(res, 401, 'Session expired. Sign in again.');
   }
-  sendJSON(res, 200, {
-    ok: true,
+  const account = accountByToken(token);
+  sendJSON(res, 200, Object.assign({ ok: true, expiresAt: record.expiresAt }, publicAccount(account || {
     phone: record.phone,
+    email: record.email || '',
     name: record.name,
     accountId: record.accountId,
-    expiresAt: record.expiresAt
-  });
+    links: {}
+  })));
 }
 
 function handleAuthLogout(req, res) {
@@ -673,6 +1131,52 @@ const server = http.createServer((req, res) => {
 
   if (pathname === '/api/auth/logout' && req.method === 'POST') {
     handleAuthLogout(req, res).catch((err) => sendJSON(res, 500, { ok: false, error: err.message }));
+    return;
+  }
+
+  if (pathname === '/api/auth/email/start' && req.method === 'POST') {
+    handleEmailStart(req, res).catch((err) => sendJSON(res, 500, { ok: false, error: err.message }));
+    return;
+  }
+
+  if (pathname === '/api/auth/email/verify' && req.method === 'POST') {
+    handleEmailVerify(req, res).catch((err) => sendJSON(res, 500, { ok: false, error: err.message }));
+    return;
+  }
+
+  if (pathname === '/api/auth/oauth/status' && req.method === 'GET') {
+    handleOauthStatus(req, res);
+    return;
+  }
+
+  const oauthMatch = pathname.match(/^\/api\/auth\/oauth\/(google|facebook)\/(start|callback)$/);
+  if (oauthMatch) {
+    if (oauthMatch[2] === 'start' && req.method === 'GET') {
+      handleOauthStart(req, res, url, oauthMatch[1]);
+      return;
+    }
+    if (oauthMatch[2] === 'callback' && req.method === 'GET') {
+      handleOauthCallback(req, res, url, oauthMatch[1]).catch((err) => {
+        console.warn('[auth] oauth callback error:', err.message);
+        res.writeHead(302, { Location: '/?oauth_error=callback_failed&provider=' + oauthMatch[1] });
+        res.end();
+      });
+      return;
+    }
+  }
+
+  if (pathname === '/api/auth/social/demo' && req.method === 'POST') {
+    handleSocialDemo(req, res).catch((err) => sendJSON(res, 500, { ok: false, error: err.message }));
+    return;
+  }
+
+  if (pathname === '/api/auth/link' && req.method === 'POST') {
+    handleAccountLink(req, res).catch((err) => sendJSON(res, 500, { ok: false, error: err.message }));
+    return;
+  }
+
+  if (pathname === '/api/auth/unlink' && req.method === 'POST') {
+    handleAccountUnlink(req, res).catch((err) => sendJSON(res, 500, { ok: false, error: err.message }));
     return;
   }
 
