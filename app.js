@@ -577,13 +577,14 @@
         interests: Array.isArray(state.me.interests) ? state.me.interests.slice(0, 6) : [],
         photo: state.me.photo || null,
         phone: '',
+        username: '',
         password: ''
       });
 
       const authSheet = ref(null);
       const authSheetError = ref('');
       const authSheetBusy = ref(false);
-      const loginForm = reactive({ phone: '', password: '' });
+      const loginForm = reactive({ identifier: '', password: '' });
       const recoverForm = reactive({ phone: '', code: '', password: '' });
       const recoverChallenge = ref(null);
       const verifyForm = reactive({ code: '', busy: false });
@@ -591,8 +592,13 @@
       const emailForm = reactive({ email: '', name: '', password: '', code: '', mode: 'login' });
       const emailChallenge = ref(null);
       const linkForm = reactive({ handle: '' });
+      const socialForm = reactive({ provider: 'google', email: '', name: '' });
       const oauthStatus = ref({ google: { configured: false }, facebook: { configured: false }, demo: false });
       const linkedAccounts = computed(() => (state.session && state.session.links) || {});
+      const notifySettings = ref(null);
+      const notifyDraft = reactive({ channel: 'auto', email: '', phone: '' });
+      const notifyBusy = ref(false);
+      const notifySaving = ref(false);
       const pendingAuthProfile = ref(null);
       const authVerified = ref(true);
       const authExpired = ref(false);
@@ -627,10 +633,12 @@
         recover: 'Reset password',
         verify: 'Verify your phone',
         email: emailForm.mode === 'signup' ? 'Create an account' : emailForm.mode === 'link' ? 'Link your email' : 'Sign in with email',
-        link: 'Link Instagram'
+        link: 'Link Instagram',
+        social: 'Continue with ' + (socialForm.provider === 'google' ? 'Google' : 'Facebook')
       }[authSheet.value] || 'Account'));
       const authSheetHint = computed(() => {
-        if (authSheet.value === 'login') return 'Use the phone number and password you signed up with.';
+        if (authSheet.value === 'login') return 'Use the phone number, email or username you signed up with.';
+        if (authSheet.value === 'social') return 'Enter the email address on your ' + (socialForm.provider === 'google' ? 'Google' : 'Facebook') + ' account so notifications for this profile land there.';
         if (authSheet.value === 'email') {
           if (emailChallenge.value) return 'Enter the 6-digit code we sent to ' + emailChallenge.value.destination + '.';
           if (emailForm.mode === 'signup') return 'We will email you a 6-digit code to confirm the address.';
@@ -644,9 +652,13 @@
             : 'We will send a 6-digit code to your phone number.';
         }
         if (authSheet.value === 'verify') {
-          return verifyChallenge.value && verifyChallenge.value.purpose === 'signup'
-            ? 'One more step to secure your new account.'
-            : 'Two-step verification keeps your account yours.';
+          const challenge = verifyChallenge.value;
+          const where = challenge && challenge.destination
+            ? challenge.channel === 'email' ? ' emailed to ' + challenge.destination : ' texted to +' + String(challenge.destination).replace(/\D/g, '')
+            : '';
+          return challenge && challenge.purpose === 'signup'
+            ? 'One more step to secure your new account — enter the code' + where + '.'
+            : 'Two-step verification keeps your account yours — enter the code' + where + '.';
         }
         return '';
       });
@@ -805,6 +817,11 @@
         state.notifications = state.notifications.slice(0, 120);
         if (o.toast !== false) toast(n.type, n.title, n.text, o.action ? { action: o.action } : undefined);
         maybeBrowserNotify(n.title, n.text);
+        if (state.session && state.session.authToken && ['match', 'message', 'like'].indexOf(n.type) !== -1) {
+          notifyRequest('/event', {
+            token: state.session.authToken, kind: n.type, title: n.title, text: n.text
+          }).catch(() => {});
+        }
         return n;
       }
 
@@ -857,6 +874,7 @@
             authToken: auth.token,
             phone: auth.phone || '',
             email: auth.email || '',
+            username: auth.username || '',
             links: auth.links || {},
             accountId: state.me.accountId,
             createdAt: now, lastActiveAt: now,
@@ -928,6 +946,11 @@
           authError.value = 'Add a phone number (9-15 digits) for verification and recovery.';
           return;
         }
+        const username = (authForm.username || '').trim().replace(/^@/, '');
+        if (username && !/^[a-z0-9][a-z0-9._]{2,19}$/i.test(username)) {
+          authError.value = 'Usernames use 3-20 letters, numbers, dots or underscores.';
+          return;
+        }
         if ((authForm.password || '').length < 8) {
           authError.value = 'Choose a password with at least 8 characters.';
           return;
@@ -977,11 +1000,50 @@
         return data;
       }
 
+      async function notifyRequest(path, body) {
+        const url = apiPath('/api/notify' + path);
+        if (!url) throw new Error('Notifications need the Lover’s.app server running.');
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 15000);
+        let res;
+        try {
+          res = await fetch(url, {
+            method: body ? 'POST' : 'GET',
+            headers: body ? { 'Content-Type': 'application/json' } : undefined,
+            body: body ? JSON.stringify(body) : undefined,
+            cache: 'no-store',
+            signal: ctrl.signal
+          });
+        } catch (err) {
+          throw new Error('Can’t reach the notification service. Check your connection.');
+        } finally { clearTimeout(timer); }
+        let data = {};
+        try { data = await res.json(); } catch (e) { /* ignore non-JSON */ }
+        if (!res.ok) {
+          const err = new Error(data.error || ('Notification request failed (' + res.status + ')'));
+          err.status = res.status;
+          throw err;
+        }
+        return data;
+      }
+
+      function saveCredential(id, password, name) {
+        try {
+          if (!id || !password) return;
+          if (typeof window.PasswordCredential !== 'function') return;
+          if (!navigator.credentials || typeof navigator.credentials.store !== 'function') return;
+          const credential = new window.PasswordCredential({ id, password, name: name || '' });
+          navigator.credentials.store(credential).catch(() => {});
+        } catch (err) { /* password managers are optional */ }
+      }
+
       function openAuthSheet(kind) {
         authSheetError.value = '';
         authSheetBusy.value = false;
         if (kind === 'login') {
-          if (!loginForm.phone && state.session && state.session.phone) loginForm.phone = state.session.phone;
+          if (!loginForm.identifier && state.session) {
+            loginForm.identifier = state.session.username || state.session.email || state.session.phone || '';
+          }
           loginForm.password = '';
         }
         if (kind === 'recover' && !recoverChallenge.value) {
@@ -1025,6 +1087,7 @@
         if (!state.me.email && data.email) state.me.email = data.email;
         ensureSession(!!remember, data);
         persistNow();
+        loadNotifySettings();
       }
 
       function applyProfileFromAuthForm() {
@@ -1050,17 +1113,24 @@
         }
         authBusy.value = true;
         const phone = (authForm.phone || '').replace(/[^\d]/g, '');
+        const username = (authForm.username || '').trim().replace(/^@/, '');
         const accountId = state.me.accountId || uid('acc');
         try {
           const data = await authRequest('/signup', {
-            phone, password: authForm.password, name: authForm.name.trim(), accountId
+            phone, password: authForm.password, name: authForm.name.trim(), accountId, username
           });
           applyProfileFromAuthForm();
-          pendingAuthProfile.value = { remember: !!authForm.remember };
+          pendingAuthProfile.value = {
+            remember: !!authForm.remember,
+            credential: { id: phone, password: authForm.password, name: authForm.name.trim() }
+          };
           verifyChallenge.value = {
             challengeId: data.challengeId,
             expiresAt: data.expiresAt,
             purpose: 'signup',
+            channel: data.channel || 'phone',
+            destination: data.destination || phone,
+            sent: !!data.sent,
             devCode: data.devCode || ''
           };
           verifyForm.code = '';
@@ -1070,12 +1140,14 @@
           authSheet.value = 'verify';
           if (data.devCode) {
             toast('system', 'Demo verification code', 'SMS isn’t connected yet, so your code is ' + data.devCode + '.');
+          } else if (data.sent) {
+            toast('match', 'Code sent', 'We texted +' + (data.destination || phone) + '.');
           }
         } catch (err) {
           authBusy.value = false;
           authError.value = err.message;
           if (err.status === 409) {
-            loginForm.phone = phone;
+            loginForm.identifier = phone;
             loginForm.password = '';
           }
         }
@@ -1091,6 +1163,9 @@
         try {
           const data = await authRequest('/verify', { challengeId: verifyChallenge.value.challengeId, code });
           applyAuthSession(data, profile.remember !== false);
+          if (profile.credential) {
+            saveCredential(profile.credential.id, profile.credential.password, profile.credential.name);
+          }
           verifyChallenge.value = null;
           verifyForm.code = '';
           pendingAuthProfile.value = null;
@@ -1106,17 +1181,23 @@
       }
 
       async function submitLogin() {
-        const phone = (loginForm.phone || '').replace(/[^\d]/g, '');
-        if (phone.length < 9) { authSheetError.value = 'Enter the phone number you signed up with.'; return; }
+        const identifier = (loginForm.identifier || '').trim();
+        if (!identifier) { authSheetError.value = 'Enter your phone number, email or username.'; return; }
         authSheetBusy.value = true;
         authSheetError.value = '';
         try {
-          const data = await authRequest('/login', { phone, password: loginForm.password });
-          pendingAuthProfile.value = { remember: true };
+          const data = await authRequest('/login', { identifier, password: loginForm.password });
+          pendingAuthProfile.value = {
+            remember: true,
+            credential: { id: identifier, password: loginForm.password, name: state.me.name || '' }
+          };
           verifyChallenge.value = {
             challengeId: data.challengeId,
             expiresAt: data.expiresAt,
             purpose: 'login',
+            channel: data.channel || 'phone',
+            destination: data.destination || '',
+            sent: !!data.sent,
             devCode: data.devCode || ''
           };
           verifyForm.code = '';
@@ -1124,6 +1205,8 @@
           authSheet.value = 'verify';
           if (data.devCode) {
             toast('system', 'Demo verification code', 'SMS isn’t connected yet, so your code is ' + data.devCode + '.');
+          } else if (data.sent) {
+            toast('match', 'Code sent', data.channel === 'email' ? 'We emailed ' + data.destination + '.' : 'We texted +' + data.destination + '.');
           }
         } catch (err) {
           authSheetError.value = err.message;
@@ -1142,12 +1225,15 @@
           recoverChallenge.value = {
             challengeId: data.challengeId,
             expiresAt: data.expiresAt,
+            sent: !!data.sent,
             devCode: data.devCode || ''
           };
           recoverForm.code = '';
           recoverForm.password = '';
           if (data.devCode) {
             toast('system', 'Demo recovery code', 'SMS isn’t connected yet, so your code is ' + data.devCode + '.');
+          } else if (data.sent) {
+            toast('match', 'Code sent', 'We texted your recovery code to +' + (data.destination || phone) + '.');
           }
         } catch (err) {
           authSheetError.value = err.message;
@@ -1238,22 +1324,40 @@
           return;
         }
         if (oauthStatus.value.demo) {
-          authSheetBusy.value = true;
+          socialForm.provider = provider;
+          socialForm.email = (state.session && state.session.email) || state.me.email || '';
+          socialForm.name = state.me.name || '';
+          authSheetError.value = '';
+          authSheetBusy.value = false;
+          authSheet.value = 'social';
+          return;
+        }
+        toast('system', 'Not configured yet', 'This server needs ' + provider + ' OAuth keys before that button works.');
+      }
+
+      function submitSocialDemo() {
+        const provider = socialForm.provider;
+        const email = (socialForm.email || '').trim().toLowerCase();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+          authSheetError.value = 'Enter the email your ' + provider + ' account uses.';
+          return;
+        }
+        authSheetBusy.value = true;
+        authSheetError.value = '';
+        (async () => {
           try {
-            const data = await authRequest('/social/demo', { provider });
+            const data = await authRequest('/social/demo', { provider, email, name: (socialForm.name || '').trim() || state.me.name });
             applyAuthSession(data, true);
             authSheet.value = null;
             tab.value = 'discover';
             burstBackground();
-            toast('match', 'Signed in with ' + provider, 'Demo mode — add ' + provider + ' OAuth keys on the server for the real flow.');
+            toast('match', 'Signed in with ' + (provider === 'google' ? 'Google' : 'Facebook'), 'Notifications for this profile will arrive at ' + email + '.');
           } catch (err) {
-            toast('system', 'Sign-in failed', err.message);
+            authSheetError.value = err.message;
           } finally {
             authSheetBusy.value = false;
           }
-          return;
-        }
-        toast('system', 'Not configured yet', 'This server needs ' + provider + ' OAuth keys before that button works.');
+        })();
       }
 
       async function submitEmailStart() {
@@ -1275,10 +1379,13 @@
             expiresAt: data.expiresAt,
             destination: data.destination || body.email,
             mode,
+            sent: !!data.sent,
             devCode: data.devCode || ''
           };
           if (data.devCode) {
             toast('system', 'Demo email code', 'Email delivery is not connected yet, so your code is ' + data.devCode + '.');
+          } else if (data.sent) {
+            toast('match', 'Code emailed', 'Check ' + (data.destination || body.email) + ' for the 6 digits.');
           }
         } catch (err) {
           authSheetError.value = err.message;
@@ -1294,6 +1401,8 @@
         authSheetBusy.value = true;
         authSheetError.value = '';
         const mode = emailChallenge.value.mode;
+        const destination = emailChallenge.value.destination;
+        const passwordUsed = emailForm.password;
         try {
           const data = await authRequest('/email/verify', {
             challengeId: emailChallenge.value.challengeId,
@@ -1303,6 +1412,7 @@
             token: state.session && state.session.authToken
           });
           applyAuthSession(data, true);
+          if (mode !== 'link') saveCredential(destination, passwordUsed, state.me.name || '');
           emailChallenge.value = null;
           emailForm.code = '';
           emailForm.password = '';
@@ -1333,9 +1443,9 @@
         if (oauthStatus.value.demo) {
           (async () => {
             try {
-              const data = await authRequest('/social/demo', { provider, token: state.session.authToken });
+              const data = await authRequest('/social/demo', { provider, token: state.session.authToken, email: state.session.email || '' });
               applyAuthSession(data, state.session.remember !== false);
-              toast('match', provider.charAt(0).toUpperCase() + provider.slice(1) + ' linked', 'Demo mode — add OAuth keys on the server to use the real provider.');
+              toast('match', provider.charAt(0).toUpperCase() + provider.slice(1) + ' linked', 'Notifications can now follow this ' + provider + ' account.');
             } catch (err) {
               toast('system', 'Could not link', err.message);
             }
@@ -1390,7 +1500,14 @@
           if (data.expiresAt) state.session.expiresAt = data.expiresAt;
           if (data.phone) state.session.phone = data.phone;
           if (data.email) state.session.email = data.email;
+          if (data.username) state.session.username = data.username;
           if (data.links) state.session.links = data.links;
+          if (data.notification) {
+            notifySettings.value = data.notification;
+            notifyDraft.channel = data.notification.preference || 'auto';
+            notifyDraft.email = data.notification.email || '';
+            notifyDraft.phone = data.notification.phone || '';
+          }
           if (data.accountId) state.me.accountId = data.accountId;
         } catch (err) {
           if (err.status === 401) {
@@ -1402,6 +1519,87 @@
           }
         }
       }
+
+      async function loadNotifySettings() {
+        if (!state.session || !state.session.authToken) { notifySettings.value = null; return; }
+        try {
+          const data = await notifyRequest('/settings?token=' + encodeURIComponent(state.session.authToken), null);
+          if (!data || !data.ok) return;
+          notifySettings.value = data;
+          notifyDraft.channel = data.preference || 'auto';
+          notifyDraft.email = data.email || '';
+          notifyDraft.phone = data.phone || '';
+        } catch (err) {
+          notifySettings.value = null;
+        }
+      }
+
+      async function saveNotifySettings() {
+        if (!state.session || !state.session.authToken) { openAuthSheet('login'); return; }
+        const body = { token: state.session.authToken, channel: notifyDraft.channel };
+        const email = (notifyDraft.email || '').trim();
+        const phone = (notifyDraft.phone || '').trim();
+        if (email) body.email = email;
+        if (phone) body.phone = phone;
+        notifySaving.value = true;
+        try {
+          const data = await notifyRequest('/settings', body);
+          notifySettings.value = data;
+          notifyDraft.channel = data.preference || 'auto';
+          notifyDraft.email = data.email || notifyDraft.email;
+          notifyDraft.phone = data.phone || notifyDraft.phone;
+          toast('system', 'Notification settings saved',
+            data.channel === 'email' ? 'Notifications go to ' + data.email + '.'
+              : data.channel === 'sms' ? 'Notifications go to +' + data.phone + '.'
+              : data.channel === 'off' ? 'Notifications are off for this account.'
+              : 'Notifications stay in the app.');
+        } catch (err) {
+          toast('system', 'Could not save', err.message);
+        } finally {
+          notifySaving.value = false;
+        }
+      }
+
+      async function sendTestNotification() {
+        if (!state.session || !state.session.authToken) { openAuthSheet('login'); return; }
+        notifyBusy.value = true;
+        try {
+          const data = await notifyRequest('/test', { token: state.session.authToken });
+          if (data.summary) notifySettings.value = data.summary;
+          const d = data.delivery || {};
+          const reason = String(d.reason || 'the channel is not configured yet').replace(/\.$/, '');
+          const messages = {
+            sent: 'Sent to ' + d.destination + ' via ' + d.channel + '.',
+            queued: 'Saved for delivery — ' + reason + '. It waits in the server outbox.',
+            inapp: 'This account is set to in-app notifications only.',
+            off: 'Notifications are turned off for this account.',
+            skipped: 'A similar notification went out a moment ago, so it was skipped.'
+          };
+          toast(d.status === 'sent' ? 'match' : 'system', 'Test notification', messages[d.status] || ('Delivery status: ' + d.status));
+        } catch (err) {
+          toast('system', 'Test failed', err.message);
+        } finally {
+          notifyBusy.value = false;
+        }
+      }
+
+      const notifyOptions = [
+        { id: 'auto', label: 'Auto' },
+        { id: 'email', label: 'Email' },
+        { id: 'sms', label: 'SMS' },
+        { id: 'off', label: 'Off' }
+      ];
+      const notifyMethodLabel = computed(() => ({
+        phone: 'phone', email: 'email', google: 'Google', facebook: 'Facebook', username: 'username'
+      }[notifySettings.value && notifySettings.value.method] || 'this device'));
+      const notifyDestination = computed(() => {
+        const s = notifySettings.value;
+        if (!s) return '';
+        if (s.channel === 'email') return s.email || 'no email yet';
+        if (s.channel === 'sms') return s.phone ? '+' + s.phone : 'no phone yet';
+        if (s.channel === 'off') return 'nothing — off';
+        return 'the app inbox';
+      });
 
       function authBannerAction() {
         if (authExpired.value) openAuthSheet('login');
@@ -1452,6 +1650,7 @@
         const token = state.session && state.session.authToken;
         if (typeof closeEverything === 'function') closeEverything();
         state.session = null;
+        notifySettings.value = null;
         authVerified.value = false;
         authExpired.value = false;
         tab.value = 'discover';
@@ -3128,6 +3327,7 @@
       function openSettings() {
         settingsOpen.value = true;
         vibrate(4);
+        loadNotifySettings();
       }
 
       /* ---------- Notifications UI ---------- */
@@ -3457,6 +3657,7 @@
         consumeOauthRedirect();
         loadOauthStatus();
         refreshAuthStatus();
+        loadNotifySettings();
         window.addEventListener('keydown', onKey);
         window.addEventListener('pointerdown', onAppActivity, { passive: true });
         window.addEventListener('visibilitychange', onVisibility);
@@ -3508,6 +3709,9 @@
         submitVerify, submitLogin, startRecovery, submitRecovery, refreshAuthStatus,
         emailForm, emailChallenge, openEmailSheet, submitEmailStart, submitEmailVerify,
         linkForm, submitLink, linkProvider, unlinkAccount, oauthStatus, linkedAccounts, socialSignIn,
+        socialForm, submitSocialDemo,
+        notifySettings, notifyDraft, notifyBusy, notifySaving, notifyOptions,
+        notifyMethodLabel, notifyDestination, loadNotifySettings, saveNotifySettings, sendTestNotification,
         pairOffer, adoptPair, skipPairOffer,
         live, syncOpen, openSync, syncModeLabel, syncModeHint, syncDotClass, syncStatusClass,
         connectedDevices, connectedCount, deviceId, deviceName, roomLabel, roomDraft, serverDraft,

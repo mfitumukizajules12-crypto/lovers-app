@@ -6,6 +6,8 @@ const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const net = require('net');
+const tls = require('tls');
 const crypto = require('crypto');
 
 // Load .env without external dependencies.
@@ -59,6 +61,332 @@ const OAUTH = {
 function oauthConfigured(provider) {
   const cfg = OAUTH[provider];
   return Boolean(cfg && cfg.clientId && cfg.clientSecret);
+}
+
+/* ---------- outbound delivery: email (SMTP) and SMS ---------- */
+
+const SMTP = {
+  host: process.env.SMTP_HOST || '',
+  port: Number(process.env.SMTP_PORT || 587),
+  secure: /^(1|true|yes)$/i.test(process.env.SMTP_SECURE || ''),
+  user: process.env.SMTP_USER || '',
+  pass: process.env.SMTP_PASS || '',
+  from: process.env.MAIL_FROM || process.env.SMTP_USER || 'no-reply@lovers.app',
+  fromName: process.env.MAIL_FROM_NAME || "Lover's.app"
+};
+const SMS = {
+  webhook: process.env.SMS_WEBHOOK_URL || '',
+  sid: process.env.TWILIO_ACCOUNT_SID || '',
+  token: process.env.TWILIO_AUTH_TOKEN || '',
+  from: process.env.TWILIO_FROM_NUMBER || ''
+};
+const OUTBOX_FILE = path.join(path.dirname(AUTH_FILE), '.lovers-outbox.log');
+const NOTIFY_LOG_LIMIT = 12;
+const NOTIFY_DEDUPE_MS = 1000 * 60 * 3;
+const notifyRecent = new Map();
+
+function emailReady() {
+  return Boolean(SMTP.host);
+}
+
+function smsReady() {
+  return Boolean(SMS.webhook || (SMS.sid && SMS.token && SMS.from));
+}
+
+function smtpAddress(value) {
+  const match = String(value || '').match(/<([^>]+)>/);
+  return match ? match[1].trim() : String(value || '').trim();
+}
+
+function outboxAppend(entry) {
+  try {
+    fs.mkdirSync(path.dirname(OUTBOX_FILE), { recursive: true });
+    if (fs.existsSync(OUTBOX_FILE) && fs.statSync(OUTBOX_FILE).size > 256 * 1024) {
+      fs.writeFileSync(OUTBOX_FILE, '');
+    }
+    fs.appendFileSync(OUTBOX_FILE, JSON.stringify(Object.assign({ at: Date.now() }, entry)) + '\n');
+  } catch (err) { /* the outbox is best effort */ }
+}
+
+function smtpSession(socket) {
+  let buffer = '';
+  const waiters = [];
+  let failure = null;
+  const drain = () => {
+    if (!waiters.length || failure) return;
+    const match = buffer.match(/^([\s\S]*?)(\d{3} [^\r\n]*\r?\n)/);
+    if (!match) return;
+    const text = match[1] + match[2];
+    buffer = buffer.slice(text.length);
+    waiters.shift().resolve(text);
+  };
+  const fail = (err) => {
+    failure = failure || err;
+    while (waiters.length) waiters.shift().reject(failure);
+  };
+  socket.on('data', (chunk) => { buffer += chunk.toString('utf8'); drain(); });
+  socket.on('error', fail);
+  socket.on('close', () => fail(new Error('SMTP connection closed')));
+  return {
+    read() {
+      return new Promise((resolve, reject) => { waiters.push({ resolve, reject }); drain(); });
+    },
+    command(line) {
+      socket.write(line + '\r\n');
+      return this.read();
+    }
+  };
+}
+
+function smtpOk(text) {
+  const code = Number(String(text).slice(0, 3));
+  return code >= 200 && code < 400;
+}
+
+function smtpStep(step, text) {
+  if (smtpOk(text)) return text;
+  throw new Error('SMTP ' + step + ' failed: ' + String(text).trim().slice(0, 160));
+}
+
+function smtp64(value) {
+  return Buffer.from(String(value), 'utf8').toString('base64');
+}
+
+function buildMail(to, subject, text) {
+  const from = String(SMTP.from).indexOf('<') !== -1
+    ? SMTP.from
+    : SMTP.fromName + ' <' + smtpAddress(SMTP.from) + '>';
+  const headers = [
+    'Date: ' + new Date().toUTCString(),
+    'From: ' + from,
+    'To: <' + to + '>',
+    'Subject: =?UTF-8?B?' + smtp64(subject) + '?=',
+    'Message-ID: <' + crypto.randomBytes(12).toString('hex') + '@' + (SMTP.host || 'localhost') + '>',
+    'MIME-Version: 1.0',
+    'Content-Type: text/plain; charset=UTF-8',
+    'Content-Transfer-Encoding: base64'
+  ];
+  const body = smtp64(String(text).replace(/\r?\n/g, '\r\n')).replace(/(.{76})/g, '$1\r\n');
+  return headers.join('\r\n') + '\r\n\r\n' + body + '\r\n';
+}
+
+function tcpConnect(host, port) {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect({ host, port });
+    const timer = setTimeout(() => { socket.destroy(); reject(new Error('SMTP connection timed out')); }, 20000);
+    socket.once('connect', () => { clearTimeout(timer); resolve(socket); });
+    socket.once('error', (err) => { clearTimeout(timer); reject(err); });
+  });
+}
+
+function securedSocket(socket) {
+  return new Promise((resolve, reject) => {
+    const secure = tls.connect({
+      socket,
+      servername: SMTP.host,
+      rejectUnauthorized: !/^(1|true|yes)$/i.test(process.env.SMTP_ALLOW_SELF_SIGNED || '')
+    }, () => resolve(secure));
+    secure.once('error', reject);
+  });
+}
+
+async function sendMail(to, subject, text) {
+  if (!emailReady()) throw new Error('Email delivery is not configured on the server.');
+  const startTls = SMTP.secure || SMTP.port === 465;
+  let socket = startTls
+    ? tls.connect({ host: SMTP.host, port: SMTP.port, servername: SMTP.host })
+    : await tcpConnect(SMTP.host, SMTP.port);
+  if (startTls) {
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { socket.destroy(); reject(new Error('SMTP TLS timed out')); }, 20000);
+      socket.once('secureConnect', () => { clearTimeout(timer); resolve(); });
+      socket.once('error', (err) => { clearTimeout(timer); reject(err); });
+    });
+  }
+  let session = smtpSession(socket);
+  smtpStep('greeting', await session.read());
+  let banner = smtpStep('EHLO', await session.command('EHLO lovers.app'));
+  if (!startTls && /\bSTARTTLS\b/i.test(banner)) {
+    smtpStep('STARTTLS', await session.command('STARTTLS'));
+    socket = await securedSocket(socket);
+    session = smtpSession(socket);
+    banner = smtpStep('EHLO/TLS', await session.command('EHLO lovers.app'));
+  }
+  if (SMTP.user) {
+    const auth = await session.command('AUTH LOGIN');
+    if (Number(String(auth).slice(0, 3)) === 334) {
+      smtpStep('AUTH user', await session.command(smtp64(SMTP.user)));
+      smtpStep('AUTH pass', await session.command(smtp64(SMTP.pass)));
+    } else if (Number(String(auth).slice(0, 3)) !== 235 && /\bPLAIN\b/i.test(banner)) {
+      smtpStep('AUTH', await session.command('AUTH PLAIN ' + smtp64('\u0000' + SMTP.user + '\u0000' + SMTP.pass)));
+    } else {
+      smtpStep('AUTH', auth);
+    }
+  }
+  smtpStep('MAIL FROM', await session.command('MAIL FROM:<' + smtpAddress(SMTP.from) + '>'));
+  smtpStep('RCPT TO', await session.command('RCPT TO:<' + to + '>'));
+  smtpStep('DATA', await session.command('DATA'));
+  socket.write(buildMail(to, subject, text) + '.\r\n');
+  smtpStep('message body', await session.read());
+  try { await session.command('QUIT'); } catch (err) { /* ignore */ }
+  try { socket.end(); } catch (err) { /* ignore */ }
+}
+
+function httpRequestText(target, options) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(target);
+    const lib = u.protocol === 'http:' ? http : https;
+    const body = options && options.body ? Buffer.from(options.body) : null;
+    const req = lib.request({
+      hostname: u.hostname,
+      port: u.port || (u.protocol === 'http:' ? 80 : 443),
+      path: u.pathname + u.search,
+      method: (options && options.method) || 'POST',
+      headers: Object.assign({ 'Content-Length': body ? body.length : 0 }, (options && options.headers) || {})
+    }, (res) => {
+      let raw = '';
+      res.on('data', (chunk) => { raw += chunk; });
+      res.on('end', () => {
+        if (res.statusCode >= 200 && res.statusCode < 300) return resolve(raw);
+        reject(new Error('SMS gateway replied ' + res.statusCode + ': ' + raw.slice(0, 160)));
+      });
+    });
+    req.on('error', reject);
+    req.setTimeout(15000, () => req.destroy(new Error('SMS request timed out')));
+    if (body) req.write(body);
+    req.end();
+  });
+}
+
+async function sendSms(to, text) {
+  if (!smsReady()) throw new Error('SMS delivery is not configured on the server.');
+  const destination = '+' + String(to || '').replace(/\D/g, '');
+  if (SMS.webhook) {
+    await httpRequestText(SMS.webhook, {
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ to: destination, message: text, body: text })
+    });
+    return;
+  }
+  await httpRequestText('https://api.twilio.com/2010-04-01/Accounts/' + SMS.sid + '/Messages.json', {
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      Authorization: 'Basic ' + Buffer.from(SMS.sid + ':' + SMS.token).toString('base64')
+    },
+    body: new URLSearchParams({ To: destination, From: SMS.from, Body: text }).toString()
+  });
+}
+
+function notificationAddress(account) {
+  const links = ensureLinks(account);
+  const extra = account.notify && typeof account.notify === 'object' ? account.notify : {};
+  const email = normalizeEmail(
+    extra.email || account.email || links.email ||
+    (links.google && links.google.email) || (links.facebook && links.facebook.email) || ''
+  );
+  const phone = normalizePhone(extra.phone || account.phone || '');
+  const method = account.loginMethod ||
+    (account.phone ? 'phone' : links.google ? 'google' : links.facebook ? 'facebook' : 'email');
+  const preference = extra.channel || 'auto';
+  let channel = preference;
+  if (channel === 'auto') {
+    if ((method === 'email' || method === 'google' || method === 'facebook') && email) channel = 'email';
+    else if (method === 'phone' && phone) channel = 'sms';
+    else channel = email ? 'email' : phone ? 'sms' : 'inapp';
+  }
+  if (channel === 'email' && !email) channel = phone ? 'sms' : 'inapp';
+  if (channel === 'sms' && !phone) channel = email ? 'email' : 'inapp';
+  return { email, phone, method, preference, channel };
+}
+
+function notifySummary(account) {
+  const info = notificationAddress(account);
+  return {
+    method: info.method,
+    preference: info.preference,
+    channel: info.channel,
+    email: info.email,
+    phone: info.phone,
+    emailReady: emailReady(),
+    smsReady: smsReady(),
+    log: Array.isArray(account.notifyLog) ? account.notifyLog.slice(0, NOTIFY_LOG_LIMIT) : []
+  };
+}
+
+function logDelivery(account, record) {
+  account.notifyLog = [record].concat(Array.isArray(account.notifyLog) ? account.notifyLog : []).slice(0, NOTIFY_LOG_LIMIT);
+  saveAuthSoon();
+}
+
+async function notifyAccount(account, opts) {
+  const kind = String((opts && opts.kind) || 'app').slice(0, 30);
+  const title = String((opts && opts.title) || "Lover's.app").slice(0, 120);
+  const text = String((opts && opts.text) || '').slice(0, 600);
+  const info = notificationAddress(account);
+  const record = {
+    at: Date.now(),
+    kind,
+    title,
+    text,
+    channel: info.channel,
+    destination: info.channel === 'sms' ? info.phone : info.channel === 'email' ? info.email : 'in-app',
+    status: 'inapp'
+  };
+  if (info.preference === 'off') {
+    record.status = 'off';
+    logDelivery(account, record);
+    return record;
+  }
+  if (info.channel === 'inapp') {
+    logDelivery(account, record);
+    return record;
+  }
+  const dedupeKey = account.accountId + '|' + kind + '|' + title;
+  if (kind !== 'test' && Date.now() - (notifyRecent.get(dedupeKey) || 0) < NOTIFY_DEDUPE_MS) {
+    record.status = 'skipped';
+    logDelivery(account, record);
+    return record;
+  }
+  notifyRecent.set(dedupeKey, Date.now());
+  try {
+    if (info.channel === 'email') {
+      await sendMail(info.email, title, text + '\n\n— Lover\'s.app');
+    } else {
+      await sendSms(info.phone, title + '\n' + text);
+    }
+    record.status = 'sent';
+  } catch (err) {
+    record.status = 'queued';
+    record.reason = err.message;
+    outboxAppend({ channel: info.channel, destination: record.destination, title, text, error: err.message });
+  }
+  logDelivery(account, record);
+  return record;
+}
+
+function deliverAuthCode(challenge, code) {
+  if (challenge.email) {
+    const subject = "Your Lover's.app verification code";
+    const text = 'Your Lover\'s.app code is ' + code + '.\n\nIt expires in 10 minutes. If you did not request it, you can ignore this email.';
+    if (!emailReady()) {
+      outboxAppend({ channel: 'email', destination: challenge.email, title: subject, text, error: 'SMTP not configured' });
+      return;
+    }
+    sendMail(challenge.email, subject, text).catch((err) => {
+      outboxAppend({ channel: 'email', destination: challenge.email, title: subject, text, error: err.message });
+    });
+    return;
+  }
+  if (challenge.phone) {
+    const text = 'Lover\'s.app code: ' + code + ' (expires in 10 minutes).';
+    if (!smsReady()) {
+      outboxAppend({ channel: 'sms', destination: challenge.phone, title: 'verification code', text, error: 'SMS not configured' });
+      return;
+    }
+    sendSms(challenge.phone, text).catch((err) => {
+      outboxAppend({ channel: 'sms', destination: challenge.phone, title: 'verification code', text, error: err.message });
+    });
+  }
 }
 
 const MIME = {
@@ -147,6 +475,53 @@ function findAccountByEmail(email) {
   return null;
 }
 
+function normalizeUsername(value) {
+  const username = String(value || '').trim().toLowerCase().replace(/^@/, '');
+  if (!/^[a-z0-9][a-z0-9._]{2,19}$/.test(username)) return '';
+  return username;
+}
+
+function findAccountByUsername(username) {
+  const target = normalizeUsername(username);
+  if (!target) return null;
+  for (const acc of accounts.values()) {
+    if (acc.username && acc.username === target) return acc;
+  }
+  return null;
+}
+
+function uniqueUsername(base) {
+  const stem = String(base || '')
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9._]/g, '')
+    .replace(/^[^a-z0-9]+/, '')
+    .slice(0, 16) || 'member';
+  let candidate = stem.length >= 3 ? stem : stem + 'love';
+  if (!findAccountByUsername(candidate)) return candidate;
+  for (let i = 2; i < 10000; i += 1) {
+    const next = candidate.slice(0, 16) + i;
+    if (!findAccountByUsername(next)) return next;
+  }
+  return candidate.slice(0, 10) + crypto.randomBytes(3).toString('hex');
+}
+
+function findAccountByIdentifier(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return null;
+  const email = normalizeEmail(raw);
+  if (email) return findAccountByEmail(email);
+  if (/^[\d\s()+-]+$/.test(raw)) {
+    const phone = normalizePhone(raw);
+    if (phone) return findAccountByPhone(phone);
+  }
+  const username = normalizeUsername(raw);
+  if (username) return findAccountByUsername(username);
+  const phone = normalizePhone(raw);
+  return phone ? findAccountByPhone(phone) : null;
+}
+
 function findAccountByLink(provider, id) {
   for (const acc of accounts.values()) {
     if (acc.links && acc.links[provider] && String(acc.links[provider].id) === String(id)) return acc;
@@ -164,9 +539,11 @@ function publicAccount(account) {
   return {
     phone: account.phone || '',
     email: account.email || (links.email || ''),
+    username: account.username || '',
     name: account.name,
     accountId: account.accountId,
-    links
+    links,
+    notification: notifySummary(account)
   };
 }
 
@@ -217,31 +594,36 @@ function issueChallenge(target, purpose, name) {
   };
   authChallenges.set(id, challenge);
   console.log('[auth] ' + purpose + ' code for ' + (isEmail ? 'email:' + challenge.email : '+' + challenge.phone) + ': ' + code);
+  deliverAuthCode(challenge, code);
   return { id, code, expiresAt: challenge.expiresAt, email: challenge.email, phone: challenge.phone };
 }
 
 function challengePayload(challenge) {
+  const configured = challenge.email ? emailReady() : smsReady();
   const out = {
     challengeId: challenge.id,
     expiresAt: challenge.expiresAt,
     demo: AUTH_DEV_CODES,
     channel: challenge.email ? 'email' : 'phone',
-    destination: challenge.email || challenge.phone
+    destination: challenge.email || challenge.phone,
+    sent: configured
   };
-  if (AUTH_DEV_CODES) out.devCode = challenge.code;
+  if (AUTH_DEV_CODES && !configured) out.devCode = challenge.code;
   return out;
 }
 
-function createAccount(phone, password, name, accountId) {
+function createAccount(phone, password, name, accountId, username) {
   const salt = crypto.randomBytes(16).toString('hex');
   const account = {
     phone,
     email: '',
+    username: normalizeUsername(username) || uniqueUsername(name),
     links: {},
     accountId: sanitizeAccountId(accountId) || ('acc-' + crypto.randomBytes(8).toString('hex')),
     name: sanitizeName(name),
     salt,
     hash: hashPassword(password, salt),
+    loginMethod: 'phone',
     createdAt: Date.now()
   };
   accounts.set(phone, account);
@@ -249,16 +631,18 @@ function createAccount(phone, password, name, accountId) {
   return account;
 }
 
-function createEmailAccount(email, password, name) {
+function createEmailAccount(email, password, name, username) {
   const salt = crypto.randomBytes(16).toString('hex');
   const account = {
     phone: '',
     email,
+    username: normalizeUsername(username) || uniqueUsername(name || email.split('@')[0]),
     links: { email },
     accountId: 'acc-' + crypto.randomBytes(8).toString('hex'),
     name: sanitizeName(name || email.split('@')[0]),
     salt,
     hash: hashPassword(password, salt),
+    loginMethod: 'email',
     createdAt: Date.now()
   };
   accounts.set('email:' + email, account);
@@ -270,11 +654,13 @@ function createSocialAccount(provider, profile) {
   const account = {
     phone: '',
     email: profile.email ? normalizeEmail(profile.email) : '',
+    username: uniqueUsername(profile.name),
     links: {},
     accountId: 'acc-' + crypto.randomBytes(8).toString('hex'),
     name: sanitizeName(profile.name || provider + ' user'),
     salt: '',
     hash: '',
+    loginMethod: provider,
     createdAt: Date.now()
   };
   ensureLinks(account)[provider] = {
@@ -296,6 +682,7 @@ function createSession(account) {
     tokenHash: hashSecret(token),
     phone: account.phone || '',
     email: account.email || '',
+    username: account.username || '',
     accountId: account.accountId,
     name: account.name,
     createdAt: Date.now(),
@@ -308,9 +695,11 @@ function createSession(account) {
     expiresAt: record.expiresAt,
     phone: account.phone || '',
     email: account.email || '',
+    username: account.username || '',
     links: ensureLinks(account),
     accountId: account.accountId,
-    name: account.name
+    name: account.name,
+    notification: notifySummary(account)
   });
 }
 
@@ -318,9 +707,11 @@ function loadAuth() {
   try {
     if (!fs.existsSync(AUTH_FILE)) return;
     const parsed = JSON.parse(fs.readFileSync(AUTH_FILE, 'utf8'));
+    let backfilled = false;
     (parsed.accounts || []).forEach((a) => {
       if (!a) return;
       if (!a.links || typeof a.links !== 'object') a.links = {};
+      if (!a.username) { a.username = uniqueUsername(a.name); backfilled = true; }
       if (a.phone) {
         accounts.set(a.phone, a);
       } else if (a.email) {
@@ -333,6 +724,7 @@ function loadAuth() {
     (parsed.sessions || []).forEach((s) => {
       if (s && s.tokenHash && s.expiresAt > Date.now()) authSessions.set(s.tokenHash, s);
     });
+    if (backfilled) saveAuthSoon();
     if (accounts.size) console.log('Restored ' + accounts.size + ' account(s) and ' + authSessions.size + ' session(s).');
   } catch (err) {
     console.warn('Could not restore auth data:', err.message);
@@ -567,11 +959,15 @@ function handleAuthSignup(req, res) {
     if (!phone) return authError(res, 400, 'Enter a valid phone number (9-15 digits).');
     if (!validPassword(body.password)) return authError(res, 400, 'Password must be at least 8 characters.');
     if (accounts.has(phone) || findAccountByPhone(phone)) return authError(res, 409, 'This phone number already has an account. Sign in instead.');
-    const account = createAccount(phone, body.password, body.name, body.accountId);
+    const wanted = String(body.username || '').trim();
+    if (wanted && !normalizeUsername(wanted)) return authError(res, 400, 'Usernames use 3-20 letters, numbers, dots or underscores.');
+    if (wanted && findAccountByUsername(wanted)) return authError(res, 409, 'That username is taken. Try another one.');
+    const account = createAccount(phone, body.password, body.name, body.accountId, wanted);
     const challenge = issueChallenge(account.phone, 'signup', account.name);
     sendJSON(res, 201, Object.assign({
       ok: true,
       phone: account.phone,
+      username: account.username,
       accountId: account.accountId,
       name: account.name
     }, challengePayload(challenge)));
@@ -583,14 +979,22 @@ function handleAuthLogin(req, res) {
     if (rateLimited(req.socket.remoteAddress || 'unknown')) return authError(res, 429, 'Too many attempts. Try again in a few minutes.');
     let body;
     try { body = await readJson(req); } catch (err) { return authError(res, 400, 'Invalid request body.'); }
-    const phone = normalizePhone(body.phone);
-    const account = phone ? findAccountByPhone(phone) : null;
-    const passwordOk = account && safeEqualHex(account.hash, hashPassword(String(body.password || ''), account.salt));
-    if (!passwordOk) return authError(res, 401, 'Phone number or password is incorrect.');
-    const challenge = issueChallenge(account.phone, 'login', account.name);
+    const identifier = String(body.identifier || body.phone || body.email || body.username || '').trim();
+    if (!identifier) return authError(res, 400, 'Enter your phone number, email or username.');
+    const account = findAccountByIdentifier(identifier);
+    const passwordOk = account && account.hash && safeEqualHex(account.hash, hashPassword(String(body.password || ''), account.salt));
+    if (!passwordOk) return authError(res, 401, 'Phone, email, username or password is incorrect.');
+    let target = account.phone;
+    if (!target) {
+      if (!account.email) return authError(res, 400, 'This account signs in with Google or Facebook.');
+      target = 'email:' + account.email;
+    }
+    const challenge = issueChallenge(target, 'login', account.name);
     sendJSON(res, 200, Object.assign({
       ok: true,
       phone: account.phone,
+      email: account.email,
+      username: account.username,
       accountId: account.accountId,
       name: account.name
     }, challengePayload(challenge)));
@@ -748,7 +1152,10 @@ function handleEmailVerify(req, res) {
     if (challenge.purpose === 'email-signup') {
       if (findAccountByEmail(challenge.email)) return authError(res, 409, 'This email already has an account. Sign in instead.');
       if (!validPassword(body.password)) return authError(res, 400, 'Password must be at least 8 characters.');
-      account = createEmailAccount(challenge.email, body.password, body.name || challenge.name);
+      const wanted = String(body.username || '').trim();
+      if (wanted && !normalizeUsername(wanted)) return authError(res, 400, 'Usernames use 3-20 letters, numbers, dots or underscores.');
+      if (wanted && findAccountByUsername(wanted)) return authError(res, 409, 'That username is taken. Try another one.');
+      account = createEmailAccount(challenge.email, body.password, body.name || challenge.name, wanted);
     } else if (challenge.purpose === 'email-login') {
       account = findAccountByEmail(challenge.email);
       if (!account) return authError(res, 404, 'No account uses that email address.');
@@ -760,6 +1167,7 @@ function handleEmailVerify(req, res) {
       saveAuthSoon();
     }
 
+    if (challenge.purpose !== 'email-link') account.loginMethod = 'email';
     sendJSON(res, 200, Object.assign({ ok: true }, createSession(account)));
   })();
 }
@@ -834,6 +1242,8 @@ function handleOauthCallback(req, res, url, provider) {
         if (!account) account = createSocialAccount(provider, profile);
         else attachProviderLink(account, provider, profile);
       }
+      account.loginMethod = provider;
+      saveAuthSoon();
       const session = createSession(account);
       const target = '/?oauth_token=' + encodeURIComponent(session.token) + '&oauth_provider=' + provider;
       res.writeHead(302, { Location: target });
@@ -853,6 +1263,9 @@ function handleSocialDemo(req, res) {
     try { body = await readJson(req); } catch (err) { return authError(res, 400, 'Invalid request body.'); }
     const provider = String(body.provider || '');
     if (!['google', 'facebook'].includes(provider)) return authError(res, 400, 'Unsupported provider.');
+    if (body.email != null && String(body.email).trim() && !normalizeEmail(body.email)) {
+      return authError(res, 400, 'Enter a valid email address for that account.');
+    }
     const email = normalizeEmail(body.email || '');
     const demoId = 'demo-' + (email ? crypto.createHash('sha256').update(provider + ':' + email).digest('hex').slice(0, 16) : crypto.randomBytes(8).toString('hex'));
     const existing = accountByToken(bearerToken(req) || body.token);
@@ -864,6 +1277,8 @@ function handleSocialDemo(req, res) {
         name: body.name || provider + ' demo member',
         email
       });
+      existing.loginMethod = provider;
+      saveAuthSoon();
       return sendJSON(res, 200, Object.assign({ ok: true, demo: true, linked: true }, createSession(existing)));
     }
     let account = findAccountByLink(provider, demoId);
@@ -881,6 +1296,8 @@ function handleSocialDemo(req, res) {
         email
       });
     }
+    account.loginMethod = provider;
+    saveAuthSoon();
     sendJSON(res, 200, Object.assign({ ok: true, demo: true }, createSession(account)));
   })();
 }
@@ -915,6 +1332,69 @@ function handleAccountUnlink(req, res) {
   })();
 }
 
+function handleNotifySettings(req, res, url) {
+  const account = accountByToken(url.searchParams.get('token') || bearerToken(req));
+  if (!account) return authError(res, 401, 'Sign in again to manage notifications.');
+  sendJSON(res, 200, Object.assign({ ok: true }, notifySummary(account)));
+}
+
+function handleNotifySettingsSave(req, res) {
+  return (async () => {
+    let body;
+    try { body = await readJson(req); } catch (err) { return authError(res, 400, 'Invalid request body.'); }
+    const account = accountByToken(bearerToken(req) || body.token);
+    if (!account) return authError(res, 401, 'Sign in again to manage notifications.');
+    if (!account.notify || typeof account.notify !== 'object') account.notify = {};
+    if (body.channel != null) {
+      const channel = String(body.channel);
+      if (!['auto', 'email', 'sms', 'off'].includes(channel)) return authError(res, 400, 'Choose email, SMS, app only or off.');
+      account.notify.channel = channel;
+    }
+    if (body.email != null) {
+      const email = normalizeEmail(body.email);
+      if (!email) return authError(res, 400, 'Enter a valid email address.');
+      account.notify.email = email;
+    }
+    if (body.phone != null) {
+      const phone = normalizePhone(body.phone);
+      if (!phone) return authError(res, 400, 'Enter a valid phone number.');
+      account.notify.phone = phone;
+    }
+    saveAuthSoon();
+    sendJSON(res, 200, Object.assign({ ok: true }, notifySummary(account)));
+  })();
+}
+
+function handleNotifyTest(req, res) {
+  return (async () => {
+    let body = {};
+    try { body = await readJson(req); } catch (err) { body = {}; }
+    const account = accountByToken(bearerToken(req) || body.token);
+    if (!account) return authError(res, 401, 'Sign in again to send a test notification.');
+    const delivery = await notifyAccount(account, {
+      kind: 'test',
+      title: "Test notification from Lover's.app",
+      text: 'If you can read this, notifications reach the account you signed in with: ' + (account.name || 'you') + '.'
+    });
+    sendJSON(res, 200, { ok: true, delivery, summary: notifySummary(account) });
+  })();
+}
+
+function handleNotifyEvent(req, res) {
+  return (async () => {
+    let body;
+    try { body = await readJson(req); } catch (err) { return authError(res, 400, 'Invalid request body.'); }
+    const account = accountByToken(bearerToken(req) || body.token);
+    if (!account) return authError(res, 401, 'Sign in again to receive notifications.');
+    const delivery = await notifyAccount(account, {
+      kind: String(body.kind || 'app'),
+      title: body.title,
+      text: body.text
+    });
+    sendJSON(res, 200, { ok: true, delivery });
+  })();
+}
+
 function takeChallenge(id, purpose, code) {
   const challenge = authChallenges.get(String(id || ''));
   if (!challenge) return { error: [400, 'That code expired. Request a new one.'] };
@@ -944,9 +1424,13 @@ function handleAuthVerify(req, res) {
     const result = takeChallenge(body.challengeId, pending.purpose, body.code);
     const challenge = result.challenge;
     if (!challenge) return authError(res, ...result.error);
-    const account = findAccountByPhone(challenge.phone);
-    if (!account) return authError(res, 404, 'No account found for this number.');
+    const account = challenge.phone
+      ? findAccountByPhone(challenge.phone)
+      : findAccountByEmail(challenge.email);
+    if (!account) return authError(res, 404, 'No account found for this sign-in.');
     authChallenges.delete(String(body.challengeId));
+    account.loginMethod = challenge.phone ? 'phone' : 'email';
+    saveAuthSoon();
     const session = createSession(account);
     sendJSON(res, 200, Object.assign({ ok: true }, session));
   })();
@@ -1094,6 +1578,8 @@ const server = http.createServer((req, res) => {
       clients: total,
       accounts: accounts.size,
       authSessions: authSessions.size,
+      email: emailReady(),
+      sms: smsReady(),
       uptime: Math.round(process.uptime())
     });
     return;
@@ -1177,6 +1663,26 @@ const server = http.createServer((req, res) => {
 
   if (pathname === '/api/auth/unlink' && req.method === 'POST') {
     handleAccountUnlink(req, res).catch((err) => sendJSON(res, 500, { ok: false, error: err.message }));
+    return;
+  }
+
+  if (pathname === '/api/notify/settings' && req.method === 'GET') {
+    handleNotifySettings(req, res, url);
+    return;
+  }
+
+  if (pathname === '/api/notify/settings' && req.method === 'POST') {
+    handleNotifySettingsSave(req, res).catch((err) => sendJSON(res, 500, { ok: false, error: err.message }));
+    return;
+  }
+
+  if (pathname === '/api/notify/test' && req.method === 'POST') {
+    handleNotifyTest(req, res).catch((err) => sendJSON(res, 500, { ok: false, error: err.message }));
+    return;
+  }
+
+  if (pathname === '/api/notify/event' && req.method === 'POST') {
+    handleNotifyEvent(req, res).catch((err) => sendJSON(res, 500, { ok: false, error: err.message }));
     return;
   }
 

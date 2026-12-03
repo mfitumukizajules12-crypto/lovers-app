@@ -947,6 +947,8 @@ html.dark .profile-cover::after {
   -webkit-backdrop-filter: blur(7px);
 }
 .overlay.center { align-items: center; padding: 20px; }
+/* Landing-page overlays live outside the fixed-height app frame, so anchor them to the viewport. */
+#app > .overlay { position: fixed; }
 @media (min-width: 760px) {
   .overlay { align-items: center; padding: 22px; }
 }
@@ -969,6 +971,9 @@ html.dark .profile-cover::after {
 .dialog {
   width: 100%;
   max-width: 340px;
+  max-height: calc(100dvh - 36px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border-radius: 26px;
   background: var(--surface-solid);
   border: 1px solid var(--line);

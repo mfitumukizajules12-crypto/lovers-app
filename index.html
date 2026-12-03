@@ -161,7 +161,7 @@
             </div>
 
             <p class="relative text-center text-[9.5px] leading-relaxed text-muted mt-4">
-              Sign in with a phone number, Google, Facebook or email — protected by 2-step verification and account recovery.
+              Sign in with a phone number, Google, Facebook or email — protected by 2-step verification, and notifications follow the account you use.
               Your profile lives in this browser and on devices you pair.
             </p>
             <button class="relative w-full text-center text-[10px] font-extrabold text-rose mt-2" @click="openAuthSheet('login')">
@@ -192,6 +192,11 @@
                 <div>
                   <label class="field-label">First name</label>
                   <input class="field" v-model.trim="authForm.name" maxlength="18" placeholder="Your first name" autocomplete="given-name" />
+                </div>
+                <div>
+                  <label class="field-label">Username <span class="normal-case font-bold text-muted">(optional)</span></label>
+                  <input class="field" v-model.trim="authForm.username" maxlength="20" placeholder="e.g. jules.design" autocomplete="username" />
+                  <p class="text-[9px] text-muted mt-1">Lets you sign in without typing your phone number.</p>
                 </div>
                 <div class="grid grid-cols-2 gap-3">
                   <div>
@@ -796,6 +801,9 @@
                   <button class="icon-btn !bg-white/75 dark:!bg-black/30 backdrop-blur" @click="openSettings" aria-label="Settings">
                     <iconify-icon icon="lucide:settings"></iconify-icon>
                   </button>
+                  <button v-if="state.session" class="icon-btn !bg-white/75 dark:!bg-black/30 backdrop-blur" @click="askSignOut" aria-label="Log out" title="Log out">
+                    <iconify-icon icon="lucide:log-out"></iconify-icon>
+                  </button>
                 </div>
               </div>
 
@@ -827,6 +835,7 @@
                   <i class="dot-sep"></i>
                   <span class="flex items-center gap-1"><span class="status-dot" :class="syncDotClass"></span>{{ syncModeLabel }}</span>
                 </p>
+                <p v-if="state.session && state.session.username" class="text-[10.5px] font-extrabold text-rose mt-1">@{{ state.session.username }}</p>
                 <p class="text-[12.5px] leading-relaxed text-soft mt-3">{{ me.bio || 'Your bio is a blank canvas — add a little magic in Edit profile.' }}</p>
 
                 <div class="flex flex-wrap gap-1.5 mt-3">
@@ -1457,6 +1466,41 @@
               </div>
               <div class="rounded-2xl p-3.5 bg-white/55 dark:bg-white/5 border border-[var(--line)]">
                 <p class="text-[9.5px] font-extrabold uppercase tracking-[0.14em] text-muted flex items-center gap-1.5">
+                  <iconify-icon icon="lucide:send"></iconify-icon> Notifications follow your sign-in
+                </p>
+                <template v-if="state.session && state.session.authToken">
+                  <p class="text-[10px] text-muted mt-2 leading-relaxed">
+                    Signed in with <b class="text-rose">{{ notifyMethodLabel }}</b>.
+                    <template v-if="notifySettings">Notifications go to <b class="text-ink dark:text-white">{{ notifyDestination }}</b>.</template>
+                  </p>
+                  <div class="mt-2 grid grid-cols-4 gap-1.5">
+                    <button v-for="opt in notifyOptions" :key="opt.id" class="chip !text-[8.5px] !py-1 justify-center"
+                      :class="notifyDraft.channel === opt.id ? 'active' : 'static'" @click="notifyDraft.channel = opt.id">{{ opt.label }}</button>
+                  </div>
+                  <div class="mt-2 space-y-1.5">
+                    <input class="field !text-[11px] !py-2" type="email" inputmode="email" v-model.trim="notifyDraft.email" placeholder="Email for notifications" autocomplete="email" />
+                    <input class="field !text-[11px] !py-2" type="tel" inputmode="tel" v-model.trim="notifyDraft.phone" placeholder="Phone for SMS (+250…)" autocomplete="tel" />
+                  </div>
+                  <div class="flex items-center gap-2 mt-2 flex-wrap">
+                    <button class="btn-ghost !text-[9px] !py-1 !px-2.5" :disabled="notifySaving" @click="saveNotifySettings">{{ notifySaving ? 'Saving…' : 'Save' }}</button>
+                    <button class="btn-ghost !text-[9px] !py-1 !px-2.5" :disabled="notifyBusy" @click="sendTestNotification">{{ notifyBusy ? 'Sending…' : 'Send test' }}</button>
+                    <span class="text-[8.5px] font-bold ml-auto" :class="notifySettings && notifySettings.emailReady ? 'text-emerald-600' : 'text-amber-600'">
+                      {{ notifySettings ? (notifySettings.emailReady ? 'Email delivery ready' : 'Email needs SMTP on server') : '' }}
+                    </span>
+                  </div>
+                  <div v-if="notifySettings && notifySettings.log && notifySettings.log.length" class="mt-2 pt-2 border-t border-[var(--line)] space-y-1">
+                    <div v-for="(entry, i) in notifySettings.log.slice(0, 3)" :key="i" class="flex items-center gap-1.5 text-[8.5px] text-muted">
+                      <iconify-icon :icon="entry.status === 'sent' ? 'lucide:check-circle' : 'lucide:clock'"
+                        :class="entry.status === 'sent' ? 'text-emerald-500' : 'text-amber-500'"></iconify-icon>
+                      <span class="truncate flex-1">{{ entry.title }}</span>
+                      <span class="font-bold uppercase">{{ entry.status }}</span>
+                    </div>
+                  </div>
+                </template>
+                <p v-else class="text-[9.5px] text-muted mt-2 leading-relaxed">Sign in with phone, email, Google or Facebook and notifications will follow that account.</p>
+              </div>
+              <div class="rounded-2xl p-3.5 bg-white/55 dark:bg-white/5 border border-[var(--line)]">
+                <p class="text-[9.5px] font-extrabold uppercase tracking-[0.14em] text-muted flex items-center gap-1.5">
                   <iconify-icon icon="lucide:link"></iconify-icon> Linked accounts
                 </p>
                 <div class="mt-2.5 space-y-2">
@@ -1935,7 +1979,7 @@
         <form class="dialog animate-pop !max-w-[380px] w-full text-left" @submit.prevent>
           <div class="flex items-start justify-between gap-3">
             <div class="w-11 h-11 rounded-full grid place-items-center bg-rose-soft text-rose flex-none">
-              <iconify-icon :icon="authSheet === 'verify' ? 'lucide:shield-check' : authSheet === 'recover' ? 'lucide:key-round' : authSheet === 'email' ? 'lucide:mail' : authSheet === 'link' ? 'lucide:link-2' : 'lucide:log-in'" class="text-[21px]"></iconify-icon>
+              <iconify-icon :icon="authSheet === 'verify' ? 'lucide:shield-check' : authSheet === 'recover' ? 'lucide:key-round' : authSheet === 'email' ? 'lucide:mail' : authSheet === 'link' ? 'lucide:link-2' : authSheet === 'social' ? 'lucide:at-sign' : 'lucide:log-in'" class="text-[21px]"></iconify-icon>
             </div>
             <button type="button" class="icon-btn !w-8 !h-8" @click="closeAuthSheet" aria-label="Close">
               <iconify-icon icon="lucide:x"></iconify-icon>
@@ -1947,13 +1991,22 @@
           <!-- Sign in -->
           <div v-if="authSheet === 'login'" class="mt-4 space-y-3">
             <div>
-              <label class="field-label">Phone number</label>
-              <input class="field" type="tel" inputmode="tel" v-model.trim="loginForm.phone" placeholder="+250 7xx xxx xxx" autocomplete="tel" />
+              <label class="field-label">Phone, email or username</label>
+              <input class="field" name="username" v-model.trim="loginForm.identifier" placeholder="+250 7xx xxx xxx, you@email.com or @username" autocomplete="username" autocapitalize="none" spellcheck="false" />
             </div>
             <div>
               <label class="field-label">Password</label>
-              <input class="field" type="password" v-model="loginForm.password" placeholder="Your password" autocomplete="current-password" />
+              <input class="field" name="password" type="password" v-model="loginForm.password" placeholder="Your password" autocomplete="current-password" />
             </div>
+          </div>
+
+          <!-- Google / Facebook (demo or pre-OAuth email capture) -->
+          <div v-else-if="authSheet === 'social'" class="mt-4 space-y-3">
+            <div>
+              <label class="field-label">{{ socialForm.provider === 'google' ? 'Google' : 'Facebook' }} account email</label>
+              <input class="field" type="email" inputmode="email" v-model.trim="socialForm.email" placeholder="you@gmail.com" autocomplete="email" />
+            </div>
+            <p class="text-[10px] text-muted leading-relaxed">Sign-in codes, matches and messages will be delivered to this address. We never post anything for you.</p>
           </div>
 
           <!-- Verify 2FA code -->
@@ -1964,7 +2017,7 @@
                 v-model.trim="verifyForm.code" placeholder="000000" autocomplete="one-time-code" />
             </div>
             <p v-if="verifyChallenge && verifyChallenge.devCode" class="text-[10px] text-amber-600 dark:text-amber-300 font-bold">
-              Demo mode: SMS isn’t connected yet, your code is {{ verifyChallenge.devCode }}
+              Demo mode: delivery isn’t connected yet, your code is {{ verifyChallenge.devCode }}
             </p>
           </div>
 
@@ -2042,6 +2095,10 @@
             <button v-else-if="authSheet === 'link'" type="button" class="btn-primary w-full" :disabled="authSheetBusy" @click="submitLink">
               <iconify-icon icon="lucide:link-2"></iconify-icon> {{ authSheetBusy ? 'Saving…' : 'Save Instagram handle' }}
             </button>
+            <button v-else-if="authSheet === 'social'" type="button" class="btn-primary w-full" :disabled="authSheetBusy" @click="submitSocialDemo">
+              <iconify-icon :icon="socialForm.provider === 'google' ? 'logos:google-icon' : 'logos:facebook'"></iconify-icon>
+              {{ authSheetBusy ? 'Connecting…' : 'Continue with ' + (socialForm.provider === 'google' ? 'Google' : 'Facebook') }}
+            </button>
             <button v-else-if="authSheet === 'login'" type="button" class="btn-primary w-full" :disabled="authSheetBusy" @click="submitLogin">
               <iconify-icon icon="lucide:log-in"></iconify-icon> {{ authSheetBusy ? 'Checking…' : 'Continue' }}
             </button>
@@ -2073,6 +2130,9 @@
               </template>
             </p>
             <p v-else-if="authSheet === 'link'" class="text-center text-[10px] text-muted">
+              <button type="button" class="font-extrabold text-rose" @click="authSheet = null">Cancel</button>
+            </p>
+            <p v-else-if="authSheet === 'social'" class="text-center text-[10px] text-muted">
               <button type="button" class="font-extrabold text-rose" @click="authSheet = null">Cancel</button>
             </p>
             <p v-else-if="authSheet === 'recover'" class="text-center text-[10px] text-muted">
