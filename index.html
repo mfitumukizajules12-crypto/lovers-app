@@ -133,9 +133,12 @@
             </div>
 
             <p class="relative text-center text-[9.5px] leading-relaxed text-muted mt-4">
-              Demo prototype. Your profile lives in this browser (and on devices you pair).
-              No account required.
+              Protected by a password, 2-step phone verification and account recovery.
+              Your profile lives in this browser and on devices you pair.
             </p>
+            <button class="relative w-full text-center text-[10px] font-extrabold text-rose mt-2" @click="openAuthSheet('login')">
+              Already have an account? Sign in
+            </button>
           </template>
 
           <template v-else>
@@ -171,6 +174,17 @@
                     <label class="field-label">City</label>
                     <input class="field" v-model.trim="authForm.city" maxlength="32" placeholder="Kigali" />
                   </div>
+                </div>
+                <div>
+                  <label class="field-label">Phone number</label>
+                  <input class="field" type="tel" inputmode="tel" maxlength="20" v-model.trim="authForm.phone"
+                    placeholder="+250 7xx xxx xxx" autocomplete="tel" />
+                  <p class="text-[9px] text-muted mt-1">Used for 2-step verification and password recovery.</p>
+                </div>
+                <div>
+                  <label class="field-label">Password</label>
+                  <input class="field" type="password" v-model="authForm.password" minlength="8" maxlength="200"
+                    placeholder="At least 8 characters" autocomplete="new-password" />
                 </div>
                 <div>
                   <label class="field-label">I'm looking for</label>
@@ -263,6 +277,11 @@
          MAIN APP
          ============================================================ -->
     <div v-if="isAuthed" class="app-frame">
+      <div v-if="authBanner" class="auth-banner" :class="'tone-' + authBanner.tone" role="status">
+        <iconify-icon :icon="authBanner.icon" class="text-[16px] flex-none"></iconify-icon>
+        <p class="flex-1 min-w-0">{{ authBanner.text }}</p>
+        <button class="auth-banner-btn" @click="authBannerAction">Sign in</button>
+      </div>
       <!-- Header -->
       <header class="app-header flex items-center justify-between px-4 pt-3 pb-2">
         <div class="flex items-center gap-2.5">
@@ -1403,9 +1422,10 @@
                 <button class="switch" :class="{ on: state.settings.sound }" @click="state.settings.sound = !state.settings.sound" aria-label="Sounds"><span></span></button>
               </div>
               <div class="flex items-center gap-3 p-3 rounded-2xl hover:bg-white/50 dark:hover:bg-white/5">
-                <div class="icon-circle !w-9 !h-9"><iconify-icon icon="lucide:sparkles" class="text-[16px]"></iconify-icon></div>
-                <div class="flex-1"><p class="text-[11.5px] font-extrabold">Demo activity</p><p class="text-[9.5px] text-muted">Simulated likes & messages from your matches.</p></div>
-                <button class="switch" :class="{ on: state.settings.demoActivity }" @click="state.settings.demoActivity = !state.settings.demoActivity" aria-label="Demo activity"><span></span></button>
+                <div class="icon-circle !w-9 !h-9"><iconify-icon icon="lucide:shield-check" class="text-[16px]"></iconify-icon></div>
+                <div class="flex-1"><p class="text-[11.5px] font-extrabold">Phone &amp; password</p><p class="text-[9.5px] text-muted">{{ state.session && state.session.authToken ? '2-step verification is on for this account.' : 'Sign in with your phone number to secure this profile.' }}</p></div>
+                <button v-if="!state.session || !state.session.authToken" class="btn-ghost !text-[9.5px] !py-1.5 !px-2.5" @click="settingsOpen = false; openAuthSheet('login')">Sign in</button>
+                <span v-else class="chip static !text-[9px] !py-1"><iconify-icon icon="lucide:check" class="text-emerald-500"></iconify-icon></span>
               </div>
               <div class="flex items-center gap-3 p-3 rounded-2xl hover:bg-white/50 dark:hover:bg-white/5">
                 <div class="icon-circle !w-9 !h-9"><iconify-icon icon="lucide:bell-ring" class="text-[16px]"></iconify-icon></div>
@@ -1842,6 +1862,104 @@
         </div>
       </transition>
     </div>
+
+    <!-- ============================================================
+         AUTH SHEETS (sign in / verify / recover)
+         ============================================================ -->
+    <transition name="fade">
+      <div v-if="authSheet" class="overlay center !z-[120]" @click.self="closeAuthSheet">
+        <form class="dialog animate-pop !max-w-[380px] w-full text-left" @submit.prevent>
+          <div class="flex items-start justify-between gap-3">
+            <div class="w-11 h-11 rounded-full grid place-items-center bg-rose-soft text-rose flex-none">
+              <iconify-icon :icon="authSheet === 'verify' ? 'lucide:shield-check' : authSheet === 'recover' ? 'lucide:key-round' : 'lucide:log-in'" class="text-[21px]"></iconify-icon>
+            </div>
+            <button type="button" class="icon-btn !w-8 !h-8" @click="closeAuthSheet" aria-label="Close">
+              <iconify-icon icon="lucide:x"></iconify-icon>
+            </button>
+          </div>
+          <h3 class="font-display text-[22px] mt-3">{{ authSheetTitle }}</h3>
+          <p class="text-[11px] text-soft mt-1 leading-relaxed">{{ authSheetHint }}</p>
+
+          <!-- Sign in -->
+          <div v-if="authSheet === 'login'" class="mt-4 space-y-3">
+            <div>
+              <label class="field-label">Phone number</label>
+              <input class="field" type="tel" inputmode="tel" v-model.trim="loginForm.phone" placeholder="+250 7xx xxx xxx" autocomplete="tel" />
+            </div>
+            <div>
+              <label class="field-label">Password</label>
+              <input class="field" type="password" v-model="loginForm.password" placeholder="Your password" autocomplete="current-password" />
+            </div>
+          </div>
+
+          <!-- Verify 2FA code -->
+          <div v-else-if="authSheet === 'verify'" class="mt-4 space-y-3">
+            <div>
+              <label class="field-label">6-digit code</label>
+              <input class="field tracking-[0.4em] text-center font-extrabold text-[18px]" inputmode="numeric" maxlength="6"
+                v-model.trim="verifyForm.code" placeholder="000000" autocomplete="one-time-code" />
+            </div>
+            <p v-if="verifyChallenge && verifyChallenge.devCode" class="text-[10px] text-amber-600 dark:text-amber-300 font-bold">
+              Demo mode: SMS isn’t connected yet, your code is {{ verifyChallenge.devCode }}
+            </p>
+          </div>
+
+          <!-- Recovery: phone step -->
+          <div v-else-if="authSheet === 'recover' && !recoverChallenge" class="mt-4 space-y-3">
+            <div>
+              <label class="field-label">Phone number from sign-up</label>
+              <input class="field" type="tel" inputmode="tel" v-model.trim="recoverForm.phone" placeholder="+250 7xx xxx xxx" autocomplete="tel" />
+            </div>
+          </div>
+
+          <!-- Recovery: code + new password -->
+          <div v-else-if="authSheet === 'recover'" class="mt-4 space-y-3">
+            <div>
+              <label class="field-label">6-digit code</label>
+              <input class="field tracking-[0.4em] text-center font-extrabold text-[18px]" inputmode="numeric" maxlength="6"
+                v-model.trim="recoverForm.code" placeholder="000000" autocomplete="one-time-code" />
+            </div>
+            <div>
+              <label class="field-label">New password</label>
+              <input class="field" type="password" v-model="recoverForm.password" minlength="8" placeholder="At least 8 characters" autocomplete="new-password" />
+            </div>
+            <p v-if="recoverChallenge.devCode" class="text-[10px] text-amber-600 dark:text-amber-300 font-bold">
+              Demo mode: your recovery code is {{ recoverChallenge.devCode }}
+            </p>
+          </div>
+
+          <p v-if="authSheetError" class="mt-3 text-[10.5px] font-bold text-rose flex items-center gap-1.5">
+            <iconify-icon icon="lucide:alert-circle"></iconify-icon>{{ authSheetError }}
+          </p>
+
+          <div class="mt-4 space-y-2">
+            <button v-if="authSheet === 'login'" type="button" class="btn-primary w-full" :disabled="authSheetBusy" @click="submitLogin">
+              <iconify-icon icon="lucide:log-in"></iconify-icon> {{ authSheetBusy ? 'Checking…' : 'Continue' }}
+            </button>
+            <button v-else-if="authSheet === 'verify'" type="button" class="btn-primary w-full" :disabled="authSheetBusy" @click="submitVerify">
+              <iconify-icon icon="lucide:shield-check"></iconify-icon> {{ authSheetBusy ? 'Verifying…' : 'Verify and sign in' }}
+            </button>
+            <button v-else-if="!recoverChallenge" type="button" class="btn-primary w-full" :disabled="authSheetBusy" @click="startRecovery">
+              <iconify-icon icon="lucide:message-square"></iconify-icon> {{ authSheetBusy ? 'Sending…' : 'Send recovery code' }}
+            </button>
+            <button v-else type="button" class="btn-primary w-full" :disabled="authSheetBusy" @click="submitRecovery">
+              <iconify-icon icon="lucide:key-round"></iconify-icon> {{ authSheetBusy ? 'Saving…' : 'Reset password' }}
+            </button>
+
+            <p v-if="authSheet === 'login'" class="text-center text-[10px] text-muted">
+              <button type="button" class="font-extrabold text-rose" @click="openAuthSheet('recover')">Forgot password?</button>
+              · recover with the phone number from sign-up
+            </p>
+            <p v-else-if="authSheet === 'recover'" class="text-center text-[10px] text-muted">
+              <button type="button" class="font-extrabold text-rose" @click="openAuthSheet('login')">Back to sign in</button>
+            </p>
+            <p v-else class="text-center text-[10px] text-muted">
+              Wrong number? <button type="button" class="font-extrabold text-rose" @click="closeAuthSheet(); openAuthSheet('login')">Start over</button>
+            </p>
+          </div>
+        </form>
+      </div>
+    </transition>
 
     <!-- ============================================================
          TOAST NOTIFICATIONS

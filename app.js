@@ -457,24 +457,7 @@
       }
     ];
 
-    const chats = {
-      u2: {
-        lastReadAt: T - 2 * HOUR, unread: 1,
-        messages: [
-          { id: 'm1', from: 'them', text: 'Okay but your rooftop photo is unfair 😍', ts: T - DAY },
-          { id: 'm2', from: 'me', text: 'The sunset did most of the work. I was just standing there.', ts: T - DAY + 4 * MIN, readAt: T - DAY + 5 * MIN },
-          { id: 'm3', from: 'them', text: 'So… coffee this Friday? I know a tiny place that roasts beans like art.', ts: T - 38 * MIN }
-        ]
-      },
-      u4: {
-        lastReadAt: T - 3 * HOUR, unread: 0,
-        messages: [
-          { id: 'm4', from: 'them', text: 'Hey! Fellow mountain person 🏔️', ts: T - 5 * HOUR },
-          { id: 'm5', from: 'me', text: 'Guilty. Sunrise or sunset hikes?', ts: T - 5 * HOUR + 3 * MIN, readAt: T - 5 * HOUR + 8 * MIN },
-          { id: 'm6', from: 'them', text: 'Sunrise. But I’ll make an exception for you ✨', ts: T - 4 * HOUR }
-        ]
-      }
-    };
+    const chats = {};
 
     return {
       version: 1,
@@ -489,23 +472,15 @@
       posts,
       stories,
       chats,
-      matches: [
-        { userId: 'u2', matchedAt: T - 2 * DAY, lastReadAt: T - 2 * HOUR },
-        { userId: 'u4', matchedAt: T - 5 * HOUR, lastReadAt: T - 3 * HOUR }
-      ],
-      swipes: { liked: ['u2', 'u4'], passed: [], history: [] },
-      notifications: [
-        { id: 'n1', type: 'like', title: 'Aline liked you', text: 'Her Sunday prompt matches your energy.', userId: 'u1', ts: T - 12 * MIN, read: false },
-        { id: 'n2', type: 'message', title: 'Kevin sent you a message', text: 'So… coffee this Friday?', userId: 'u2', ts: T - 36 * MIN, read: false },
-        { id: 'n3', type: 'match', title: 'You matched with Zara', text: 'You both love golden hour and film grain.', userId: 'u4', ts: T - 5 * HOUR, read: true },
-        { id: 'n4', type: 'system', title: 'Welcome to Lover’s.app', text: 'Swipe with intention. Your data stays on this device.', userId: null, ts: T - 2 * DAY, read: true }
-      ],
+      matches: [],
+      swipes: { liked: [], passed: [], history: [] },
+      notifications: [],
       filters: { ageMin: 20, ageMax: 38, distance: 120, onlineOnly: false, interests: [] },
       settings: {
-        dark: false, sound: true, notifications: true, browserNotif: false, demoActivity: true,
+        dark: false, sound: true, notifications: true, browserNotif: false, demoActivity: false,
         gold: false, syncRoom: generateRoom(), syncServer: ''
       },
-      stats: { likesReceived: 148, superLikes: 3 },
+      stats: { likesReceived: 0, superLikes: 0 },
       mutedAuthors: [],
       meta: { createdAt: T, version: 1 }
     };
@@ -515,8 +490,10 @@
     const base = seedState();
     if (!parsed || typeof parsed !== 'object') return base;
     const s = Object.assign({}, base, parsed);
+    const hadDemoActivity = !!(parsed.settings && parsed.settings.demoActivity);
     s.me = Object.assign({}, base.me, parsed.me || {});
     s.settings = Object.assign({}, base.settings, parsed.settings || {});
+    s.settings.demoActivity = false;
     s.filters = Object.assign({}, base.filters, parsed.filters || {});
     s.stats = Object.assign({}, base.stats, parsed.stats || {});
     s.users = Array.isArray(parsed.users) ? parsed.users : base.users;
@@ -538,6 +515,13 @@
         unread: c.unread || 0
       };
     });
+    if (hadDemoActivity) {
+      s.matches = [];
+      s.chats = {};
+      s.swipes = { liked: [], passed: [], history: [] };
+      s.notifications = [];
+      s.stats = { likesReceived: 0, superLikes: 0 };
+    }
     if (!s.me.prompt) s.me.prompt = { q: PROMPT_QUESTIONS[0], a: '' };
     if (!Array.isArray(s.me.interests)) s.me.interests = [];
     if (typeof s.me.palette !== 'number') s.me.palette = 0;
@@ -591,8 +575,23 @@
         palette: typeof state.me.palette === 'number' ? state.me.palette : 0,
         bio: state.me.bio || '',
         interests: Array.isArray(state.me.interests) ? state.me.interests.slice(0, 6) : [],
-        photo: state.me.photo || null
+        photo: state.me.photo || null,
+        phone: '',
+        password: ''
       });
+
+      const authSheet = ref(null);
+      const authSheetError = ref('');
+      const authSheetBusy = ref(false);
+      const loginForm = reactive({ phone: '', password: '' });
+      const recoverForm = reactive({ phone: '', code: '', password: '' });
+      const recoverChallenge = ref(null);
+      const verifyForm = reactive({ code: '', busy: false });
+      const verifyChallenge = ref(null);
+      const pendingAuthProfile = ref(null);
+      const authVerified = ref(true);
+      const authExpired = ref(false);
+      const authServerMissing = ref(false);
 
       const activeTag = ref(null);
       const commentDrafts = reactive({});
@@ -602,6 +601,41 @@
 
       const me = computed(() => state.me);
       const isAuthed = computed(() => !!state.session);
+      const authBanner = computed(() => {
+        if (!state.session) return null;
+        if (authExpired.value) {
+          return { tone: 'danger', icon: 'lucide:shield-alert', text: 'Your session expired. Sign in again to keep your account protected.' };
+        }
+        if (!state.session.authToken) {
+          if (state.session.phone) {
+            return { tone: 'danger', icon: 'lucide:shield-alert', text: 'Your sign-in expired. Sign in again to keep your account protected.' };
+          }
+          return { tone: 'warn', icon: 'lucide:shield-alert', text: 'Guest mode — this profile is not signed in. Add a phone number and password to secure it.' };
+        }
+        if (authServerMissing.value) {
+          return { tone: 'warn', icon: 'lucide:wifi-off', text: 'Auth server unreachable — your sign-in could not be verified. Start server.js or check its address.' };
+        }
+        return null;
+      });
+      const authSheetTitle = computed(() => ({
+        login: 'Sign in',
+        recover: 'Reset password',
+        verify: 'Verify your phone'
+      }[authSheet.value] || 'Account'));
+      const authSheetHint = computed(() => {
+        if (authSheet.value === 'login') return 'Use the phone number and password you signed up with.';
+        if (authSheet.value === 'recover') {
+          return recoverChallenge.value
+            ? 'Enter the 6-digit code, then choose a new password.'
+            : 'We will send a 6-digit code to your phone number.';
+        }
+        if (authSheet.value === 'verify') {
+          return verifyChallenge.value && verifyChallenge.value.purpose === 'signup'
+            ? 'One more step to secure your new account.'
+            : 'Two-step verification keeps your account yours.';
+        }
+        return '';
+      });
       const firstName = computed(() => {
         const raw = (state.me.name || 'you').trim().split(/\s+/)[0];
         return raw.charAt(0).toUpperCase() + raw.slice(1);
@@ -799,10 +833,26 @@
         if (typeof cb === 'function') cb();
       }
 
-      function ensureSession(remember) {
+      function ensureSession(remember, auth) {
         if (!state.me.accountId) state.me.accountId = uid('acc');
         const now = Date.now();
         const ttl = remember ? LONG_SESSION : SHORT_SESSION;
+        if (auth && auth.token) {
+          state.session = {
+            token: uid('tok') + uid('tok'),
+            authToken: auth.token,
+            phone: auth.phone || '',
+            accountId: state.me.accountId,
+            createdAt: now, lastActiveAt: now,
+            expiresAt: auth.expiresAt || (now + ttl),
+            remember: !!remember, deviceId, method: 'password'
+          };
+          authVerified.value = true;
+          authExpired.value = false;
+          authServerMissing.value = false;
+          if (typeof broadcastSession === 'function') broadcastSession();
+          return;
+        }
         if (!state.session || state.session.accountId !== state.me.accountId) {
           state.session = {
             token: uid('tok') + uid('tok'), accountId: state.me.accountId,
@@ -857,6 +907,15 @@
           authError.value = 'Add a city so we can show people nearby.';
           return;
         }
+        const phoneDigits = (authForm.phone || '').replace(/[^\d]/g, '');
+        if (phoneDigits.length < 9 || phoneDigits.length > 15) {
+          authError.value = 'Add a phone number (9-15 digits) for verification and recovery.';
+          return;
+        }
+        if ((authForm.password || '').length < 8) {
+          authError.value = 'Choose a password with at least 8 characters.';
+          return;
+        }
         authStep.value = 2;
         vibrate(8);
       }
@@ -873,34 +932,245 @@
         else toast('system', 'Six is plenty', 'Pick the six that describe you best.');
       }
 
-      function finishOnboarding() {
+      function authEndpoint(path) { return apiPath('/api/auth' + path); }
+
+      async function authRequest(path, body, method) {
+        const url = authEndpoint(path);
+        if (!url) throw new Error('Sign-in needs the Lover’s.app server. Open the hosted site instead of the HTML file.');
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 15000);
+        let res;
+        try {
+          res = await fetch(url, {
+            method: method || (body ? 'POST' : 'GET'),
+            headers: body ? { 'Content-Type': 'application/json' } : undefined,
+            body: body ? JSON.stringify(body) : undefined,
+            cache: 'no-store',
+            signal: ctrl.signal
+          });
+        } catch (err) {
+          throw new Error('Can’t reach the auth server. Check your connection or start server.js.');
+        } finally { clearTimeout(timer); }
+        let data = {};
+        try { data = await res.json(); } catch (e) { /* ignore non-JSON */ }
+        if (!res.ok) {
+          const err = new Error(data.error || ('Request failed (' + res.status + ')'));
+          err.status = res.status;
+          throw err;
+        }
+        return data;
+      }
+
+      function openAuthSheet(kind) {
+        authSheetError.value = '';
+        authSheetBusy.value = false;
+        if (kind === 'login') {
+          if (!loginForm.phone && state.session && state.session.phone) loginForm.phone = state.session.phone;
+          loginForm.password = '';
+        }
+        if (kind === 'recover' && !recoverChallenge.value) {
+          if (!recoverForm.phone && state.session && state.session.phone) recoverForm.phone = state.session.phone;
+        }
+        authSheet.value = kind;
+      }
+
+      function closeAuthSheet() {
+        if (authSheet.value === 'recover') recoverChallenge.value = null;
+        authSheet.value = null;
+        authSheetError.value = '';
+        authSheetBusy.value = false;
+      }
+
+      function applyAuthSession(data, remember) {
+        if (data.accountId) state.me.accountId = data.accountId;
+        ensureSession(!!remember, data);
+        persistNow();
+      }
+
+      function applyProfileFromAuthForm() {
+        state.me.name = authForm.name.trim();
+        state.me.age = Number(authForm.age);
+        state.me.city = authForm.city.trim();
+        state.me.lookingFor = authForm.lookingFor;
+        state.me.emoji = authForm.emoji;
+        state.me.palette = authForm.palette;
+        state.me.bio = (authForm.bio || '').trim() ||
+          'New here — building a profile that sounds like me. Say hi and ask me anything.';
+        state.me.interests = authForm.interests.slice();
+        state.me.photo = authForm.photo;
+        state.me.updatedAt = Date.now();
+        if (!state.me.prompt) state.me.prompt = { q: PROMPT_QUESTIONS[0], a: '' };
+      }
+
+      async function finishOnboarding() {
+        authError.value = '';
         if (authForm.interests.length < 2) {
           authError.value = 'Pick at least two things you love — it powers your matches.';
           return;
         }
         authBusy.value = true;
-        setTimeout(() => {
-          state.me.name = authForm.name.trim();
-          state.me.age = Number(authForm.age);
-          state.me.city = authForm.city.trim();
-          state.me.lookingFor = authForm.lookingFor;
-          state.me.emoji = authForm.emoji;
-          state.me.palette = authForm.palette;
-          state.me.bio = (authForm.bio || '').trim() ||
-            'New here — building a profile that sounds like me. Say hi and ask me anything.';
-          state.me.interests = authForm.interests.slice();
-          state.me.photo = authForm.photo;
-          state.me.updatedAt = Date.now();
-          if (!state.me.prompt) state.me.prompt = { q: PROMPT_QUESTIONS[0], a: '' };
-          ensureSession(authForm.remember);
+        const phone = (authForm.phone || '').replace(/[^\d]/g, '');
+        const accountId = state.me.accountId || uid('acc');
+        try {
+          const data = await authRequest('/signup', {
+            phone, password: authForm.password, name: authForm.name.trim(), accountId
+          });
+          applyProfileFromAuthForm();
+          pendingAuthProfile.value = { remember: !!authForm.remember };
+          verifyChallenge.value = {
+            challengeId: data.challengeId,
+            expiresAt: data.expiresAt,
+            purpose: 'signup',
+            devCode: data.devCode || ''
+          };
+          verifyForm.code = '';
           authBusy.value = false;
           authStep.value = 0;
-          authError.value = '';
+          authSheetError.value = '';
+          authSheet.value = 'verify';
+          if (data.devCode) {
+            toast('system', 'Demo verification code', 'SMS isn’t connected yet, so your code is ' + data.devCode + '.');
+          }
+        } catch (err) {
+          authBusy.value = false;
+          authError.value = err.message;
+          if (err.status === 409) {
+            loginForm.phone = phone;
+            loginForm.password = '';
+          }
+        }
+      }
+
+      async function submitVerify() {
+        if (!verifyChallenge.value) return;
+        const code = (verifyForm.code || '').replace(/[^\d]/g, '');
+        if (code.length !== 6) { authSheetError.value = 'Enter the 6-digit code from your phone.'; return; }
+        const profile = pendingAuthProfile.value || {};
+        authSheetBusy.value = true;
+        authSheetError.value = '';
+        try {
+          const data = await authRequest('/verify', { challengeId: verifyChallenge.value.challengeId, code });
+          applyAuthSession(data, profile.remember !== false);
+          verifyChallenge.value = null;
+          verifyForm.code = '';
+          pendingAuthProfile.value = null;
+          authSheet.value = null;
           tab.value = 'discover';
-          persistNow();
           burstBackground();
-          toast('match', 'Welcome to Lover’s.app, ' + firstName.value, 'Your deck is ready. Swipe with intention.');
-        }, 460);
+          toast('match', 'Phone verified', 'Two-step verification is on and your account is secured.');
+        } catch (err) {
+          authSheetError.value = err.message;
+        } finally {
+          authSheetBusy.value = false;
+        }
+      }
+
+      async function submitLogin() {
+        const phone = (loginForm.phone || '').replace(/[^\d]/g, '');
+        if (phone.length < 9) { authSheetError.value = 'Enter the phone number you signed up with.'; return; }
+        authSheetBusy.value = true;
+        authSheetError.value = '';
+        try {
+          const data = await authRequest('/login', { phone, password: loginForm.password });
+          pendingAuthProfile.value = { remember: true };
+          verifyChallenge.value = {
+            challengeId: data.challengeId,
+            expiresAt: data.expiresAt,
+            purpose: 'login',
+            devCode: data.devCode || ''
+          };
+          verifyForm.code = '';
+          loginForm.password = '';
+          authSheet.value = 'verify';
+          if (data.devCode) {
+            toast('system', 'Demo verification code', 'SMS isn’t connected yet, so your code is ' + data.devCode + '.');
+          }
+        } catch (err) {
+          authSheetError.value = err.message;
+        } finally {
+          authSheetBusy.value = false;
+        }
+      }
+
+      async function startRecovery() {
+        const phone = (recoverForm.phone || '').replace(/[^\d]/g, '');
+        if (phone.length < 9) { authSheetError.value = 'Enter the phone number you signed up with.'; return; }
+        authSheetBusy.value = true;
+        authSheetError.value = '';
+        try {
+          const data = await authRequest('/recover/start', { phone });
+          recoverChallenge.value = {
+            challengeId: data.challengeId,
+            expiresAt: data.expiresAt,
+            devCode: data.devCode || ''
+          };
+          recoverForm.code = '';
+          recoverForm.password = '';
+          if (data.devCode) {
+            toast('system', 'Demo recovery code', 'SMS isn’t connected yet, so your code is ' + data.devCode + '.');
+          }
+        } catch (err) {
+          authSheetError.value = err.message;
+        } finally {
+          authSheetBusy.value = false;
+        }
+      }
+
+      async function submitRecovery() {
+        if (!recoverChallenge.value) return;
+        const code = (recoverForm.code || '').replace(/[^\d]/g, '');
+        if (code.length !== 6) { authSheetError.value = 'Enter the 6-digit code you were sent.'; return; }
+        if ((recoverForm.password || '').length < 8) { authSheetError.value = 'New password needs at least 8 characters.'; return; }
+        authSheetBusy.value = true;
+        authSheetError.value = '';
+        try {
+          const data = await authRequest('/recover/complete', {
+            challengeId: recoverChallenge.value.challengeId,
+            code,
+            password: recoverForm.password
+          });
+          applyAuthSession(data, true);
+          recoverChallenge.value = null;
+          recoverForm.phone = '';
+          recoverForm.code = '';
+          recoverForm.password = '';
+          authSheet.value = null;
+          tab.value = 'discover';
+          burstBackground();
+          toast('match', 'Password reset', 'You’re signed in with your new password.');
+        } catch (err) {
+          authSheetError.value = err.message;
+        } finally {
+          authSheetBusy.value = false;
+        }
+      }
+
+      async function refreshAuthStatus() {
+        if (!state.session) return;
+        if (!state.session.authToken) { authVerified.value = false; return; }
+        try {
+          const data = await authRequest('/session?token=' + encodeURIComponent(state.session.authToken), null, 'GET');
+          authVerified.value = true;
+          authExpired.value = false;
+          authServerMissing.value = false;
+          if (data.expiresAt) state.session.expiresAt = data.expiresAt;
+          if (data.phone) state.session.phone = data.phone;
+          if (data.accountId) state.me.accountId = data.accountId;
+        } catch (err) {
+          if (err.status === 401) {
+            state.session.authToken = null;
+            authExpired.value = true;
+            authVerified.value = false;
+          } else {
+            authServerMissing.value = true;
+          }
+        }
+      }
+
+      function authBannerAction() {
+        if (authExpired.value) openAuthSheet('login');
+        else if (!state.session || !state.session.authToken) openAuthSheet('login');
+        else refreshAuthStatus();
       }
 
       function startDemo() {
@@ -921,7 +1191,7 @@
         tab.value = 'discover';
         persistNow();
         burstBackground();
-        toast('match', 'Welcome, ' + firstName.value, 'Zara and Kevin already said yes. Your move.');
+        toast('system', 'Browsing as guest', 'Sign in with a phone number and password to save your sparks and secure this profile.');
       }
 
       function onAuthPhoto(e) {
@@ -943,13 +1213,18 @@
       }
 
       function signOutNow() {
+        const token = state.session && state.session.authToken;
         if (typeof closeEverything === 'function') closeEverything();
         state.session = null;
+        authVerified.value = false;
+        authExpired.value = false;
         tab.value = 'discover';
         authStep.value = 0;
+        if (token) authRequest('/logout', { token }).catch(() => {});
         try {
           if (typeof bus !== 'undefined' && bus) bus.postMessage({ kind: 'signout', from: deviceId });
         } catch (e) { /* ignore */ }
+        persistNow();
         toast('system', 'Signed out', 'Your sparks are waiting when you come back.');
       }
 
@@ -2026,18 +2301,6 @@
         openChat(u.id);
       }
 
-      function greetingFor(user) {
-        const shared = sharedInterests(user);
-        const options = [
-          'Okay, that was a very good swipe 😌',
-          'Hey you. Your profile made me smile.',
-          shared.length ? 'A fellow ' + shared[0].toLowerCase() + ' person — we’re off to a good start.' : 'So… what’s your idea of a perfect Tuesday?',
-          'Hi! I had to say something before you disappeared from my deck.',
-          'You look like trouble. The good kind.'
-        ];
-        return pick(options);
-      }
-
       function createMatch(user) {
         if (!user || isMatched(user)) return false;
         const t = Date.now();
@@ -2053,15 +2316,6 @@
           action: 'messages'
         });
         showMatch(user);
-        setTimeout(() => {
-          if (!state.settings.demoActivity) return;
-          setTyping(user.id, 2200);
-          const timer = setTimeout(() => {
-            delete typing[user.id];
-            addIncomingMessage(user.id, greetingFor(user), { notify: true, sound: true });
-          }, 2500);
-          peerTimers.add(timer);
-        }, 1400);
         return true;
       }
 
@@ -2366,7 +2620,12 @@
         if (!user) return;
         vibrate(6);
         if (isMatched(user)) {
-          addIncomingMessage(user.id, emoji + ' your story', { notify: false, sound: false, fromMe: true });
+          const c = ensureChat(user.id);
+          const now = Date.now();
+          c.messages.push({ id: uid('m'), from: 'me', text: emoji + ' your story', ts: now, readAt: null, reaction: null });
+          c.messages = c.messages.slice(-300);
+          c.unread = 0;
+          c.lastReadAt = now;
         }
         toast('like', 'Reaction sent', emoji + ' flew to ' + user.name + '.');
       }
@@ -2792,11 +3051,6 @@
           markChatRead(chatUser.value.id);
           playSound('message');
           nextTick(scrollChat);
-          if (state.settings.demoActivity) {
-            const timer = setTimeout(() => { msg.readAt = Date.now(); }, 1600);
-            peerTimers.add(timer);
-            schedulePeerReply(chatUser.value.id, 'photo');
-          }
         } catch (err) {
           toast('system', 'Photo failed', 'That image could not be processed.');
         }
@@ -2809,97 +3063,9 @@
         playSound('message');
       }
 
-      const TYPING_REPLIES = [
-        'That is such a good point 😄',
-        'Okay you have my attention.',
-        'I was just about to text you 👀',
-        'Tell me more about that.',
-        'You are dangerously easy to talk to.',
-        'Coffee this week? I know a perfect little spot ☕',
-        'I keep re-reading that. In a good way 😅',
-        'Sunset walk and terrible jokes? I am in.'
-      ];
-
-      function composeReply(seedText) {
-        const text = String(seedText || '').toLowerCase();
-        if (text.indexOf('photo') !== -1) return pick(['That view 😍', 'Okay, now I need the story behind this.', 'Saving this to my mood board ✨']);
-        if (text.indexOf('?') !== -1) return pick(TYPING_REPLIES.concat(['Good question… what do you think?', 'Hmm, ask me again over coffee ☕']));
-        if (text.indexOf('coffee') !== -1) return pick(['Coffee is my love language ☕', 'Only if we can sit by the window.', 'Deal. Saturday morning?']);
-        return pick(TYPING_REPLIES);
-      }
-
-      function setTyping(userId, ms) {
-        const until = Date.now() + Math.max(600, ms || 1800);
-        typing[userId] = until;
-        const timer = setTimeout(() => {
-          if ((typing[userId] || 0) <= Date.now()) delete typing[userId];
-        }, until - Date.now() + 80);
-        peerTimers.add(timer);
-      }
-
       function isPeerTyping(userId) {
         if (!userId) return false;
         return (typing[userId] || 0) > nowTick.value;
-      }
-
-      function addIncomingMessage(userId, text, opts) {
-        const o = opts || {};
-        const user = userById(userId);
-        if (!user) return null;
-        const c = ensureChat(userId);
-        const fromMe = !!o.fromMe;
-        const msg = {
-          id: uid('m'), from: fromMe ? 'me' : 'them',
-          text: text || '', ts: Date.now(),
-          readAt: fromMe ? null : undefined, reaction: null
-        };
-        c.messages.push(msg);
-        c.messages = c.messages.slice(-300);
-        const isOpen = chatUserId.value === userId && tab.value === 'messages' && !document.hidden;
-        if (fromMe) {
-          c.unread = 0;
-          c.lastReadAt = msg.ts;
-        } else if (isOpen) {
-          c.messages.forEach((m) => {
-            if (m.from === 'me' && !m.readAt) m.readAt = msg.ts;
-          });
-          c.unread = 0;
-          c.lastReadAt = msg.ts;
-          nextTick(scrollChat);
-        } else {
-          c.unread = (c.unread || 0) + 1;
-        }
-        if (!fromMe && o.notify !== false && !isOpen) {
-          notify({
-            type: 'message',
-            title: user.name + ' sent you a message',
-            text: (text || '📷 Photo').slice(0, 70),
-            userId: user.id,
-            action: 'chat:' + user.id
-          });
-        } else if (o.sound !== false) {
-          playSound('message');
-        }
-        return msg;
-      }
-
-      function scheduleIncoming(userId, text) {
-        if (!state.settings.demoActivity || !userId) return;
-        if (replyTimers.has(userId)) clearTimeout(replyTimers.get(userId));
-        const delay = 1900 + Math.random() * 1300;
-        setTyping(userId, delay - 120);
-        const timer = setTimeout(() => {
-          replyTimers.delete(userId);
-          delete typing[userId];
-          addIncomingMessage(userId, text, { notify: true });
-        }, delay);
-        replyTimers.set(userId, timer);
-        peerTimers.add(timer);
-      }
-
-      function schedulePeerReply(userId, seedText) {
-        if (!state.settings.demoActivity || !userId) return;
-        scheduleIncoming(userId, composeReply(seedText));
       }
 
       function sendMessage() {
@@ -2917,11 +3083,6 @@
         playSound('message');
         vibrate(6);
         nextTick(scrollChat);
-        if (state.settings.demoActivity) {
-          const timer = setTimeout(() => { msg.readAt = Date.now(); }, 1500);
-          peerTimers.add(timer);
-          schedulePeerReply(user.id, text);
-        }
       }
 
       const chatStatus = computed(() => {
@@ -2960,13 +3121,7 @@
       });
 
       function startCall(kind) {
-        const u = chatUser.value;
-        if (!u) return;
-        toast('system', kind === 'video' ? 'Video date ringing… 📹' : 'Voice call ringing… 📞', 'Demo mode: ' + u.name + ' would pick up right about now.');
-        vibrate([8, 40, 8]);
-        if (state.settings.demoActivity) {
-          scheduleIncoming(u.id, 'Oops, missed your call 😅 text me instead?');
-        }
+        toast('system', kind === 'video' ? 'Video calls coming soon' : 'Voice calls coming soon', 'Calls are not available in this version yet.');
       }
 
       function burstBackground() {
@@ -2980,8 +3135,6 @@
       let nowTimer = null;
       let presenceTimer = null;
       let sessionTimer = null;
-      let demoInterval = null;
-      let demoKick = null;
       let activityAt = 0;
       let mounted = false;
 
@@ -3004,38 +3157,6 @@
         if (now - activityAt < 20000) return;
         activityAt = now;
         touchSession();
-      }
-
-      function demoTick() {
-        if (!mounted || !state.session || !state.settings.demoActivity || document.hidden) return;
-        if (Math.random() < 0.35) {
-          const candidates = state.users.filter((u) => u.id !== 'me' && !u.likesYou && !isMatched(u) && (state.swipes.passed || []).indexOf(u.id) === -1);
-          if (!candidates.length) return;
-          const u = pick(candidates);
-          u.likesYou = true;
-          state.stats.likesReceived = (state.stats.likesReceived || 0) + 1;
-          notify({
-            type: 'like',
-            title: u.name + ' liked you',
-            text: pick(['Your profile caught their eye.', 'A new spark is waiting.', 'They also love ' + (u.interests[0] || 'good vibes') + '.']),
-            userId: u.id,
-            action: 'matches'
-          });
-          return;
-        }
-        const matches = matchesList.value;
-        if (!matches.length) return;
-        const u = pick(matches);
-        if (isPeerTyping(u.id)) return;
-        scheduleIncoming(u.id, pick([
-          'I am still thinking about that rooftop photo.',
-          'Found a coffee place that might beat yours.',
-          'What are you up to tonight? 👀',
-          'Okay, your playlist taste is dangerously good.',
-          'Important question: sunrise or sunset hikes?',
-          'Random, but what is your comfort movie?',
-          'My friends are already asking about you 😅'
-        ]));
       }
 
       function closeEverything() {
@@ -3096,9 +3217,8 @@
         nowTimer = setInterval(() => { nowTick.value = Date.now(); }, 1000);
         presenceTimer = setInterval(presenceTick, 12000);
         sessionTimer = setInterval(checkSession, 20000);
-        demoKick = setTimeout(demoTick, 38000);
-        demoInterval = setInterval(demoTick, 65000);
         probeServer();
+        refreshAuthStatus();
         window.addEventListener('keydown', onKey);
         window.addEventListener('pointerdown', onAppActivity, { passive: true });
         window.addEventListener('visibilitychange', onVisibility);
@@ -3120,8 +3240,6 @@
         clearInterval(nowTimer);
         clearInterval(presenceTimer);
         clearInterval(sessionTimer);
-        clearInterval(demoInterval);
-        clearTimeout(demoKick);
         clearInterval(storyTimer);
         peerTimers.forEach((t) => { clearTimeout(t); clearInterval(t); });
         peerTimers.clear();
@@ -3146,6 +3264,10 @@
         tab, setTab,
         authStep, authBusy, authError, authForm,
         startOnboarding, nextAuth, prevAuth, toggleAuthInterest, finishOnboarding, startDemo, onAuthPhoto,
+        authSheet, authSheetError, authSheetBusy, authSheetTitle, authSheetHint,
+        loginForm, recoverForm, recoverChallenge, verifyForm, verifyChallenge,
+        authBanner, authBannerAction, openAuthSheet, closeAuthSheet,
+        submitVerify, submitLogin, startRecovery, submitRecovery, refreshAuthStatus,
         pairOffer, adoptPair, skipPairOffer,
         live, syncOpen, openSync, syncModeLabel, syncModeHint, syncDotClass, syncStatusClass,
         connectedDevices, connectedCount, deviceId, deviceName, roomLabel, roomDraft, serverDraft,

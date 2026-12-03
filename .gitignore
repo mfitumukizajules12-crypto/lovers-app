@@ -1,3 +1,8 @@
 node_modules/
 .lovers-snapshots.json
+.lovers-snapshots.json.tmp
+.lovers-auth.json
+.lovers-auth.json.tmp
+*.log
+.env
 .DS_Store

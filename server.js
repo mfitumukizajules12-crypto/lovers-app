@@ -5,6 +5,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const crypto = require('crypto');
 
 const ROOT = __dirname;
 const PORT = Number(process.env.PORT || 8080);
@@ -15,6 +16,13 @@ const DATA_FILE = process.env.SNAPSHOT_FILE
 const MAX_BODY = 12 * 1024 * 1024;
 const MAX_ROOMS = 120;
 const SNAPSHOT_TTL = 1000 * 60 * 60 * 24 * 14;
+const AUTH_FILE = process.env.AUTH_FILE
+  ? path.resolve(process.env.AUTH_FILE)
+  : path.join(path.dirname(DATA_FILE), '.lovers-auth.json');
+const AUTH_SESSION_TTL = 1000 * 60 * 60 * 24 * 30;
+const AUTH_CHALLENGE_TTL = 1000 * 60 * 10;
+const AUTH_DEV_CODES = process.env.AUTH_DEV_CODES !== '0';
+const AUTH_RATE_LIMIT = Number(process.env.AUTH_RATE_LIMIT || 40);
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -48,6 +56,174 @@ function sanitizeDevice(value) {
 
 function sanitizeName(value) {
   return String(value || '').trim().slice(0, 60) || 'A device';
+}
+
+/* ---------- accounts, 2FA and sessions ---------- */
+
+const accounts = new Map();
+const authSessions = new Map();
+const authChallenges = new Map();
+const authRate = new Map();
+let authSaveTimer = null;
+
+function normalizePhone(value) {
+  const digits = String(value || '').replace(/[^\d]/g, '');
+  if (digits.length < 9 || digits.length > 15) return '';
+  return digits;
+}
+
+function sanitizeAccountId(value) {
+  return String(value || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+}
+
+// Accept "+250 788…", "250788…" or local "0788…" for the same person.
+function findAccountByPhone(digits) {
+  if (!digits) return null;
+  const exact = accounts.get(digits);
+  if (exact) return exact;
+  if (digits.length < 9) return null;
+  const suffix = digits.slice(-9);
+  let found = null;
+  for (const acc of accounts.values()) {
+    if (String(acc.phone).slice(-9) === suffix) {
+      if (found) return null;
+      found = acc;
+    }
+  }
+  return found;
+}
+
+function hashPassword(password, salt) {
+  return crypto.scryptSync(String(password), salt, 64).toString('hex');
+}
+
+function hashSecret(value) {
+  return crypto.createHash('sha256').update(String(value)).digest('hex');
+}
+
+function safeEqualHex(a, b) {
+  const left = Buffer.from(String(a || ''), 'hex');
+  const right = Buffer.from(String(b || ''), 'hex');
+  return left.length > 0 && left.length === right.length && crypto.timingSafeEqual(left, right);
+}
+
+function validPassword(password) {
+  return typeof password === 'string' && password.length >= 8 && password.length <= 200;
+}
+
+function rateLimited(ip) {
+  const now = Date.now();
+  const entry = authRate.get(ip);
+  if (!entry || now > entry.resetAt) {
+    authRate.set(ip, { count: 1, resetAt: now + 10 * 60 * 1000 });
+    return false;
+  }
+  entry.count += 1;
+  return entry.count > AUTH_RATE_LIMIT;
+}
+
+function issueChallenge(phone, purpose, name) {
+  const now = Date.now();
+  authChallenges.forEach((c, key) => { if (c.expiresAt <= now) authChallenges.delete(key); });
+  const id = crypto.randomBytes(12).toString('hex');
+  const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+  const challenge = {
+    phone,
+    purpose,
+    name: name || '',
+    codeHash: hashSecret(code),
+    expiresAt: now + AUTH_CHALLENGE_TTL,
+    attempts: 0
+  };
+  authChallenges.set(id, challenge);
+  console.log('[auth] ' + purpose + ' code for +' + phone + ': ' + code);
+  return { id, code, expiresAt: challenge.expiresAt };
+}
+
+function challengePayload(challenge) {
+  const out = { challengeId: challenge.id, expiresAt: challenge.expiresAt, demo: AUTH_DEV_CODES };
+  if (AUTH_DEV_CODES) out.devCode = challenge.code;
+  return out;
+}
+
+function createAccount(phone, password, name, accountId) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const account = {
+    phone,
+    accountId: sanitizeAccountId(accountId) || ('acc-' + crypto.randomBytes(8).toString('hex')),
+    name: sanitizeName(name),
+    salt,
+    hash: hashPassword(password, salt),
+    createdAt: Date.now()
+  };
+  accounts.set(phone, account);
+  saveAuthSoon();
+  return account;
+}
+
+function createSession(account) {
+  const token = crypto.randomBytes(32).toString('hex');
+  const record = {
+    tokenHash: hashSecret(token),
+    phone: account.phone,
+    accountId: account.accountId,
+    name: account.name,
+    createdAt: Date.now(),
+    expiresAt: Date.now() + AUTH_SESSION_TTL
+  };
+  authSessions.set(record.tokenHash, record);
+  saveAuthSoon();
+  return {
+    token,
+    expiresAt: record.expiresAt,
+    phone: account.phone,
+    accountId: account.accountId,
+    name: account.name
+  };
+}
+
+function loadAuth() {
+  try {
+    if (!fs.existsSync(AUTH_FILE)) return;
+    const parsed = JSON.parse(fs.readFileSync(AUTH_FILE, 'utf8'));
+    (parsed.accounts || []).forEach((a) => {
+      if (a && a.phone && a.salt && a.hash) accounts.set(a.phone, a);
+    });
+    (parsed.sessions || []).forEach((s) => {
+      if (s && s.tokenHash && s.expiresAt > Date.now()) authSessions.set(s.tokenHash, s);
+    });
+    if (accounts.size) console.log('Restored ' + accounts.size + ' account(s) and ' + authSessions.size + ' session(s).');
+  } catch (err) {
+    console.warn('Could not restore auth data:', err.message);
+  }
+}
+
+function saveAuthNow() {
+  const tmp = AUTH_FILE + '.tmp';
+  try {
+    fs.mkdirSync(path.dirname(AUTH_FILE), { recursive: true });
+    fs.writeFileSync(tmp, JSON.stringify({
+      accounts: Array.from(accounts.values()),
+      sessions: Array.from(authSessions.values())
+    }));
+    fs.renameSync(tmp, AUTH_FILE);
+  } catch (err) {
+    console.warn('Could not persist auth data:', err.message);
+  }
+}
+
+function saveAuthSoon() {
+  clearTimeout(authSaveTimer);
+  authSaveTimer = setTimeout(saveAuthNow, 400);
+}
+
+async function readJson(req) {
+  const raw = await readBody(req, 64 * 1024);
+  return raw ? JSON.parse(raw) : {};
+}
+
+function authError(res, status, message) {
+  sendJSON(res, status, { ok: false, error: message });
 }
 
 function loadSnapshots() {
@@ -241,6 +417,146 @@ async function handlePublish(req, res, url) {
   sendJSON(res, 200, { ok: true, room, devices: clientsIn(room).length, ts: snapshot.ts });
 }
 
+function handleAuthSignup(req, res) {
+  return (async () => {
+    if (rateLimited(req.socket.remoteAddress || 'unknown')) return authError(res, 429, 'Too many attempts. Try again in a few minutes.');
+    let body;
+    try { body = await readJson(req); } catch (err) { return authError(res, 400, 'Invalid request body.'); }
+    const phone = normalizePhone(body.phone);
+    if (!phone) return authError(res, 400, 'Enter a valid phone number (9-15 digits).');
+    if (!validPassword(body.password)) return authError(res, 400, 'Password must be at least 8 characters.');
+    if (accounts.has(phone) || findAccountByPhone(phone)) return authError(res, 409, 'This phone number already has an account. Sign in instead.');
+    const account = createAccount(phone, body.password, body.name, body.accountId);
+    const challenge = issueChallenge(account.phone, 'signup', account.name);
+    sendJSON(res, 201, Object.assign({
+      ok: true,
+      phone: account.phone,
+      accountId: account.accountId,
+      name: account.name
+    }, challengePayload(challenge)));
+  })();
+}
+
+function handleAuthLogin(req, res) {
+  return (async () => {
+    if (rateLimited(req.socket.remoteAddress || 'unknown')) return authError(res, 429, 'Too many attempts. Try again in a few minutes.');
+    let body;
+    try { body = await readJson(req); } catch (err) { return authError(res, 400, 'Invalid request body.'); }
+    const phone = normalizePhone(body.phone);
+    const account = phone ? findAccountByPhone(phone) : null;
+    const passwordOk = account && safeEqualHex(account.hash, hashPassword(String(body.password || ''), account.salt));
+    if (!passwordOk) return authError(res, 401, 'Phone number or password is incorrect.');
+    const challenge = issueChallenge(account.phone, 'login', account.name);
+    sendJSON(res, 200, Object.assign({
+      ok: true,
+      phone: account.phone,
+      accountId: account.accountId,
+      name: account.name
+    }, challengePayload(challenge)));
+  })();
+}
+
+function takeChallenge(id, purpose, code) {
+  const challenge = authChallenges.get(String(id || ''));
+  if (!challenge) return { error: [400, 'That code expired. Request a new one.'] };
+  if (challenge.purpose !== purpose) return { error: [400, 'That code is not valid for this step.'] };
+  if (challenge.expiresAt <= Date.now()) {
+    authChallenges.delete(id);
+    return { error: [400, 'That code expired. Request a new one.'] };
+  }
+  if (challenge.attempts >= 5) {
+    authChallenges.delete(id);
+    return { error: [429, 'Too many incorrect codes. Request a new one.'] };
+  }
+  challenge.attempts += 1;
+  if (!safeEqualHex(challenge.codeHash, hashSecret(String(code || '').trim()))) {
+    return { error: [401, 'Incorrect code. Check the 6 digits and try again.'] };
+  }
+  return { challenge };
+}
+
+function handleAuthVerify(req, res) {
+  return (async () => {
+    if (rateLimited(req.socket.remoteAddress || 'unknown')) return authError(res, 429, 'Too many attempts. Try again in a few minutes.');
+    let body;
+    try { body = await readJson(req); } catch (err) { return authError(res, 400, 'Invalid request body.'); }
+    const result = takeChallenge(body.challengeId, 'login', body.code);
+    let challenge = result.challenge;
+    if (!challenge) {
+      const signupResult = takeChallenge(body.challengeId, 'signup', body.code);
+      challenge = signupResult.challenge;
+      if (!challenge) return authError(res, ...signupResult.error);
+    }
+    const account = findAccountByPhone(challenge.phone);
+    if (!account) return authError(res, 404, 'No account found for this number.');
+    authChallenges.delete(String(body.challengeId));
+    const session = createSession(account);
+    sendJSON(res, 200, Object.assign({ ok: true }, session));
+  })();
+}
+
+function handleRecoverStart(req, res) {
+  return (async () => {
+    if (rateLimited(req.socket.remoteAddress || 'unknown')) return authError(res, 429, 'Too many attempts. Try again in a few minutes.');
+    let body;
+    try { body = await readJson(req); } catch (err) { return authError(res, 400, 'Invalid request body.'); }
+    const phone = normalizePhone(body.phone);
+    if (!phone) return authError(res, 400, 'Enter a valid phone number (9-15 digits).');
+    const account = findAccountByPhone(phone);
+    if (!account) return authError(res, 404, 'No account uses that phone number.');
+    const challenge = issueChallenge(account.phone, 'recover', account.name);
+    sendJSON(res, 200, Object.assign({ ok: true, phone: account.phone }, challengePayload(challenge)));
+  })();
+}
+
+function handleRecoverComplete(req, res) {
+  return (async () => {
+    if (rateLimited(req.socket.remoteAddress || 'unknown')) return authError(res, 429, 'Too many attempts. Try again in a few minutes.');
+    let body;
+    try { body = await readJson(req); } catch (err) { return authError(res, 400, 'Invalid request body.'); }
+    if (!validPassword(body.password)) return authError(res, 400, 'New password must be at least 8 characters.');
+    const result = takeChallenge(body.challengeId, 'recover', body.code);
+    if (!result.challenge) return authError(res, ...result.error);
+    const account = findAccountByPhone(result.challenge.phone);
+    if (!account) return authError(res, 404, 'No account found for this number.');
+    const salt = crypto.randomBytes(16).toString('hex');
+    account.salt = salt;
+    account.hash = hashPassword(body.password, salt);
+    authSessions.forEach((s, key) => { if (s.phone === account.phone) authSessions.delete(key); });
+    authChallenges.delete(String(body.challengeId));
+    saveAuthSoon();
+    const session = createSession(account);
+    sendJSON(res, 200, Object.assign({ ok: true, reset: true }, session));
+  })();
+}
+
+function handleAuthSession(req, res, url) {
+  const token = String(url.searchParams.get('token') || '');
+  const key = hashSecret(token);
+  const record = authSessions.get(key);
+  if (!record || record.expiresAt <= Date.now()) {
+    if (record) authSessions.delete(key);
+    return authError(res, 401, 'Session expired. Sign in again.');
+  }
+  sendJSON(res, 200, {
+    ok: true,
+    phone: record.phone,
+    name: record.name,
+    accountId: record.accountId,
+    expiresAt: record.expiresAt
+  });
+}
+
+function handleAuthLogout(req, res) {
+  return (async () => {
+    let body = {};
+    try { body = await readJson(req); } catch (err) { body = {}; }
+    const key = hashSecret(String(body.token || ''));
+    if (authSessions.delete(key)) saveAuthSoon();
+    sendJSON(res, 200, { ok: true });
+  })();
+}
+
 function serveStatic(req, res, pathname) {
   let decoded;
   try {
@@ -318,8 +634,45 @@ const server = http.createServer((req, res) => {
       time: Date.now(),
       rooms: rooms.size,
       clients: total,
+      accounts: accounts.size,
+      authSessions: authSessions.size,
       uptime: Math.round(process.uptime())
     });
+    return;
+  }
+
+  if (pathname === '/api/auth/signup' && req.method === 'POST') {
+    handleAuthSignup(req, res).catch((err) => sendJSON(res, 500, { ok: false, error: err.message }));
+    return;
+  }
+
+  if (pathname === '/api/auth/login' && req.method === 'POST') {
+    handleAuthLogin(req, res).catch((err) => sendJSON(res, 500, { ok: false, error: err.message }));
+    return;
+  }
+
+  if (pathname === '/api/auth/verify' && req.method === 'POST') {
+    handleAuthVerify(req, res).catch((err) => sendJSON(res, 500, { ok: false, error: err.message }));
+    return;
+  }
+
+  if (pathname === '/api/auth/recover/start' && req.method === 'POST') {
+    handleRecoverStart(req, res).catch((err) => sendJSON(res, 500, { ok: false, error: err.message }));
+    return;
+  }
+
+  if (pathname === '/api/auth/recover/complete' && req.method === 'POST') {
+    handleRecoverComplete(req, res).catch((err) => sendJSON(res, 500, { ok: false, error: err.message }));
+    return;
+  }
+
+  if (pathname === '/api/auth/session' && req.method === 'GET') {
+    handleAuthSession(req, res, url);
+    return;
+  }
+
+  if (pathname === '/api/auth/logout' && req.method === 'POST') {
+    handleAuthLogout(req, res).catch((err) => sendJSON(res, 500, { ok: false, error: err.message }));
     return;
   }
 
@@ -383,6 +736,7 @@ function lanAddresses() {
 }
 
 loadSnapshots();
+loadAuth();
 
 server.listen(PORT, HOST, () => {
   console.log('');
@@ -402,6 +756,8 @@ server.listen(PORT, HOST, () => {
 function shutdown() {
   console.log('\nSaving snapshots and closing…');
   clearTimeout(saveTimer);
+  clearTimeout(authSaveTimer);
+  saveAuthNow();
   try {
     const out = {};
     rooms.forEach((entry, room) => { out[room] = entry; });

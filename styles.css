@@ -1257,3 +1257,48 @@ html.dark #boot {
     radial-gradient(45% 35% at 20% 80%, rgba(70, 30, 120, 0.5), transparent 70%),
     #0b0611;
 }
+
+/* ---------- auth warning banner ---------- */
+.auth-banner {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  border-bottom: 1px solid transparent;
+}
+.auth-banner.tone-warn {
+  background: #fef3c7;
+  color: #92400e;
+  border-color: #fcd34d;
+}
+.auth-banner.tone-danger {
+  background: #ffe4e6;
+  color: #9f1239;
+  border-color: #fda4af;
+}
+html.dark .auth-banner.tone-warn {
+  background: rgba(120, 53, 15, 0.45);
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, 0.35);
+}
+html.dark .auth-banner.tone-danger {
+  background: rgba(136, 19, 55, 0.45);
+  color: #fecdd3;
+  border-color: rgba(251, 113, 133, 0.35);
+}
+.auth-banner-btn {
+  flex: none;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #fff;
+  background: #e11d48;
+}
+.auth-banner-btn:active { transform: scale(0.97); }
